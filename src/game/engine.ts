@@ -34,9 +34,46 @@ export function createGame(random:RandomSource=secureRandom):GameState{
   const initial={pieces,turn:'white' as Side,history:[],castling:freshCastling(),status:'playing' as const,moveNumber:1,promotionsCount:{white:0,black:0},halfMoveClock:0};
   return {...initial,initialPieces:pieces.map(piece=>({...piece,square:{...piece.square},initialSquare:{...piece.initialSquare}})),positionCounts:{[positionHash(initial)]:1}};
 }
-function at(state:GameState,square:Square){return state.pieces.find(piece=>same(piece.square,square));}
-export function positionHash(state:GameState):string{return `${state.turn}|${JSON.stringify(state.castling)}|${state.enPassant?`${key(state.enPassant.target)}:${state.enPassant.pawnId}`:'-'}|${state.pieces.map(piece=>`${piece.side}:${piece.power}:${key(piece.square)}`).sort().join(';')}`;}
-function ray(state:GameState,piece:Piece,directions:Square[]){const result:Square[]=[];directions.forEach(delta=>{let square={row:piece.square.row+delta.row,col:piece.square.col+delta.col};while(inside(square)){const target=at(state,square);if(!target)result.push({...square});else{if(target.side!==piece.side)result.push({...square});break;}square={row:square.row+delta.row,col:square.col+delta.col};}});return result;}
+const squareIndex=(square:Square)=>square.row*8+square.col;
+const squares=Array.from({length:64},(_,index)=>Object.freeze({row:index>>3,col:index&7}));
+const steps=[...orthogonals,...diagonals];
+const knightSteps=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+const knightTargets=squares.map(square=>knightSteps.map(([row,col])=>({row:square.row+row,col:square.col+col})).filter(inside).map(squareIndex));
+const rays=squares.map(square=>steps.map(step=>{
+  const line:number[]=[];
+  for(let row=square.row+step.row,col=square.col+step.col;inside({row,col});row+=step.row,col+=step.col) line.push(row*8+col);
+  return line;
+}));
+type BoardIndex={occupants:Array<Piece|undefined>;white?:Piece;black?:Piece;summary?:PositionSummary};
+const boardIndexes=new WeakMap<Piece[],BoardIndex>();
+function boardIndex(state:GameState):BoardIndex {
+  const cached=boardIndexes.get(state.pieces);
+  if(cached) return cached;
+  const board:BoardIndex={occupants:new Array(64)};
+  for(const piece of state.pieces) {
+    board.occupants[squareIndex(piece.square)]=piece;
+    if(piece.power==='king') board[piece.side]=piece;
+  }
+  boardIndexes.set(state.pieces,board);
+  return board;
+}
+function at(state:GameState,square:Square){return inside(square)?boardIndex(state).occupants[squareIndex(square)]:undefined;}
+const legacyPositionHash=(state:GameState)=>`${state.turn}|${JSON.stringify(state.castling)}|${state.enPassant?`${key(state.enPassant.target)}:${state.enPassant.pawnId}`:'-'}|${state.pieces.map(piece=>`${piece.side}:${piece.power}:${key(piece.square)}`).sort().join(';')}`;
+function rightsMask(rights:CastlingRights){
+  return Number(rights.white.kingSide)|(Number(rights.white.queenSide)<<1)|(Number(rights.black.kingSide)<<2)|(Number(rights.black.queenSide)<<3);
+}
+export function positionHash(state:GameState):string {
+  return `${state.turn[0]}${rightsMask(state.castling)}|${state.enPassant?`${squareIndex(state.enPassant.target)}:${state.enPassant.pawnId}`:'-'}|${positionSummary(state).placement}`;
+}
+function ray(state:GameState,piece:Piece,start:number,end:number){
+  const result:Square[]=[], board=boardIndex(state).occupants, lines=rays[squareIndex(piece.square)];
+  for(let direction=start;direction<end;direction++) for(const index of lines[direction]) {
+    const target=board[index];
+    if(!target||target.side!==piece.side) result.push(squares[index]);
+    if(target) break;
+  }
+  return result;
+}
 function castleTarget(piece:Piece,target:Square){return piece.power==='king'&&piece.square.row===rank(piece.side)&&piece.square.col===4&&target.row===piece.square.row&&(target.col===2||target.col===6);}
 function rookColumn(target:Square){return target.col===6?7:0;}
 function canCastle(state:GameState,piece:Piece,target:Square){
@@ -48,9 +85,7 @@ function canCastle(state:GameState,piece:Piece,target:Square){
   const start=kingSide?5:1,end=kingSide?6:3;
   for(let col=start;col<=end;col+=1)if(at(state,{row:piece.square.row,col}))return false;
   const transit={row:piece.square.row,col:kingSide?5:3};
-  const transitState=simulate(state,piece,transit);
-  const destinationState=simulate(state,piece,target);
-  return !isAttacked(transitState,transit,other(piece.side))&&!isAttacked(destinationState,target,other(piece.side));
+  return keepsKingSafe(state,piece,transit)&&keepsKingSafe(state,piece,target);
 }
 function enPassantTarget(state:GameState,piece:Piece,target:Square){
   const ep=state.enPassant;
@@ -58,15 +93,18 @@ function enPassantTarget(state:GameState,piece:Piece,target:Square){
 }
 function pseudo(state:GameState,piece:Piece){
   const {row,col}=piece.square;
-  if(piece.power==='bishop')return ray(state,piece,diagonals);
-  if(piece.power==='rook')return ray(state,piece,orthogonals);
-  if(piece.power==='queen')return ray(state,piece,[...diagonals,...orthogonals]);
+  if(piece.power==='bishop')return ray(state,piece,4,8);
+  if(piece.power==='rook')return ray(state,piece,0,4);
+  if(piece.power==='queen')return [...ray(state,piece,4,8),...ray(state,piece,0,4)];
   if(piece.power==='king'){
     const result=[...diagonals,...orthogonals].map(delta=>({row:row+delta.row,col:col+delta.col})).filter(inside).filter(square=>{const target=at(state,square);return !target||target.side!==piece.side;});
     [2,-2].forEach(offset=>{const target={row,col:col+offset};if(canCastle(state,piece,target))result.push(target);});
     return result;
   }
-  if(piece.power==='knight')return [{row:-2,col:-1},{row:-2,col:1},{row:-1,col:-2},{row:-1,col:2},{row:1,col:-2},{row:1,col:2},{row:2,col:-1},{row:2,col:1}].map(delta=>({row:row+delta.row,col:col+delta.col})).filter(inside).filter(square=>{const target=at(state,square);return !target||target.side!==piece.side;});
+  if(piece.power==='knight'){
+    const board=boardIndex(state).occupants;
+    return knightTargets[squareIndex(piece.square)].filter(index=>board[index]?.side!==piece.side).map(index=>squares[index]);
+  }
   const result:Square[]=[];const dir=direction(piece.side);
   [-1,1].forEach(delta=>{const square={row:row+dir,col:col+delta};const target=inside(square)?at(state,square):undefined;if(inside(square)&&((target&&target.side!==piece.side)||enPassantTarget(state,piece,square)))result.push(square);});
   const one={row:row+dir,col};if(inside(one)&&!at(state,one)){result.push(one);const two={row:row+2*dir,col};const start=piece.side==='white'?6:1;if(!piece.hasMoved&&row===start&&inside(two)&&!at(state,two))result.push(two);}
@@ -86,10 +124,35 @@ function attacksFrom(state:GameState,piece:Piece,square:Square):boolean {
     }
     return true;
 }
-export function isAttacked(state:GameState,square:Square,by:Side){
-  return inside(square)&&state.pieces.some(piece=>piece.side===by&&attacksFrom(state,piece,square));
+function attackedOn(board:BoardIndex,square:Square,by:Side):boolean {
+  const origin=squareIndex(square), occupants=board.occupants;
+  for(const target of knightTargets[origin]) {
+    const piece=occupants[target];
+    if(piece?.side===by&&piece.power==='knight') return true;
+  }
+  const pawnRow=square.row-direction(by);
+  if(pawnRow>=0&&pawnRow<8) {
+    const left=square.col>0?occupants[pawnRow*8+square.col-1]:undefined;
+    const right=square.col<7?occupants[pawnRow*8+square.col+1]:undefined;
+    if(left?.side===by&&left.power==='pawn'||right?.side===by&&right.power==='pawn') return true;
+  }
+  const lines=rays[origin];
+  for(let dir=0;dir<8;dir++) {
+    const line=lines[dir];
+    for(let distance=0;distance<line.length;distance++) {
+      const piece=occupants[line[distance]];
+      if(!piece) continue;
+      if(piece.side===by&&(piece.power==='queen'||piece.power===(dir<4?'rook':'bishop')||
+        distance===0&&piece.power==='king')) return true;
+      break;
+    }
+  }
+  return false;
 }
-export function royal(state:GameState,side:Side){return state.pieces.find(piece=>piece.side===side&&piece.power==='king');}
+export function isAttacked(state:GameState,square:Square,by:Side){
+  return inside(square)&&attackedOn(boardIndex(state),square,by);
+}
+export function royal(state:GameState,side:Side){return boardIndex(state)[side];}
 export function inCheck(state:GameState,side:Side){const king=royal(state,side);return !!king&&isAttacked(state,king.square,other(side));}
 function doublePawn(piece:Piece,to:Square){return piece.power==='pawn'&&piece.square.col===to.col&&Math.abs(piece.square.row-to.row)===2;}
 function enPassantAfter(piece:Piece,to:Square):EnPassantState|undefined {
@@ -97,12 +160,59 @@ function enPassantAfter(piece:Piece,to:Square):EnPassantState|undefined {
 }
 function simulate(state:GameState,piece:Piece,to:Square,promotion?:Power){
   const castle=castleTarget(piece,to), ep=enPassantTarget(state,piece,to), capturedId=ep?state.enPassant?.pawnId:at(state,to)?.side!==piece.side?at(state,to)?.id:undefined;
-  let pieces=state.pieces.filter(candidate=>candidate.id!==capturedId).map(candidate=>candidate.id===piece.id?{...candidate,square:{...to},hasMoved:true,power:promotion??candidate.power}:candidate);
-  if(castle){const rook=at(state,{row:piece.square.row,col:rookColumn(to)}),rookTarget={row:piece.square.row,col:to.col===6?5:3};if(rook)pieces=pieces.map(candidate=>candidate.id===rook.id?{...candidate,square:rookTarget,hasMoved:true}:candidate);}
+  const rook=castle?at(state,{row:piece.square.row,col:rookColumn(to)}):undefined;
+  const shifted={...piece,square:{...to},hasMoved:true,power:promotion??piece.power};
+  const rookShifted=rook&&{...rook,square:{row:to.row,col:to.col===6?5:3},hasMoved:true};
+  const pieces:Piece[]=[];
+  for(const candidate of state.pieces) {
+    if(candidate.id===capturedId) continue;
+    if(candidate===piece) pieces.push(shifted);
+    else if(candidate===rook) pieces.push(rookShifted!);
+    else pieces.push(candidate);
+  }
+  const before=boardIndex(state);
+  const after={...before,occupants:before.occupants.slice(),summary:before.summary&&{...before.summary}};
+  const captured=ep?at(state,state.enPassant!.captureSquare):capturedId?at(state,to):undefined;
+  const edit=(unit:Piece,sign:number)=>{
+    after.occupants[squareIndex(unit.square)]=sign>0?unit:undefined;
+    if(unit.power==='king') after[unit.side]=sign>0?unit:undefined;
+    if(after.summary) editSummary(after.summary,unit,sign);
+  };
+  edit(piece,-1);
+  if(captured) edit(captured,-1);
+  if(rook) edit(rook,-1);
+  edit(shifted,1);
+  if(rookShifted) edit(rookShifted,1);
+  boardIndexes.set(pieces,after);
   return {...state,pieces};
 }
+/** Temporarily update the indexed occupancy for a hypothetical attack probe. */
+function attackedAfter(state:GameState,piece:Piece,to:Square,side:Side,promotion?:Power):boolean {
+  const board=boardIndex(state), king=board[side];
+  if(!king) return false;
+  const occupants=board.occupants, from=squareIndex(piece.square), target=squareIndex(to);
+  const victim=occupants[target], mover=occupants[from];
+  if(victim===king) return false;
+  const ep=enPassantTarget(state,piece,to)?squareIndex(state.enPassant!.captureSquare):-1;
+  const pawn=occupants[ep];
+  const castle=castleTarget(piece,to), rookFrom=castle?to.row*8+rookColumn(to):-1;
+  const rookTo=castle?to.row*8+(to.col===6?5:3):-1;
+  const rook=occupants[rookFrom], rookDestination=occupants[rookTo];
+  occupants[from]=undefined;
+  occupants[target]=promotion?{...piece,power:promotion}:piece;
+  if(ep>=0) occupants[ep]=undefined;
+  if(castle) { occupants[rookFrom]=undefined; occupants[rookTo]=rook; }
+  try {
+    return attackedOn(board,piece.id===king.id?to:king.square,other(side));
+  } finally {
+    occupants[from]=mover;
+    occupants[target]=victim;
+    if(ep>=0) occupants[ep]=pawn;
+    if(castle) { occupants[rookFrom]=rook; occupants[rookTo]=rookDestination; }
+  }
+}
 function keepsKingSafe(state: GameState, piece: Piece, to: Square) {
-  return !inCheck(simulate(state, piece, to), piece.side);
+  return !attackedAfter(state,piece,to,piece.side);
 }
 export function legalMoves(state:GameState,piece:Piece){return pseudo(state,piece).filter(to=>keepsKingSafe(state,piece,to));}
 function hasLegalMove(state: GameState) {
@@ -121,13 +231,19 @@ function updateCastling(rights:CastlingRights,piece:Piece,captured?:Piece){const
 export function isInsufficientMaterial(state:GameState):boolean{const active=state.pieces; if(active.length===2)return active.every(piece=>piece.power==='king'); if(active.length!==3)return false; const nonKings=active.filter(piece=>piece.power!=='king'); return active.filter(piece=>piece.power==='king').length===2&&nonKings.length===1&&(nonKings[0].power==='bishop'||nonKings[0].power==='knight');}
 export function applyMove(state:GameState,move:Move):GameState|null{
   const piece=at(state,move.from);if(!piece||piece.side!==state.turn||!pseudo(state,piece).some(square=>same(square,move.to))||!keepsKingSafe(state,piece,move.to))return null;
+  return applyGeneratedMove(state,move,piece);
+}
+function applyGeneratedMove(state:GameState,move:Move,piece=at(state,move.from)!):GameState|null {
   const ep=enPassantTarget(state,piece,move.to), captured=ep?at(state,state.enPassant!.captureSquare):at(state,move.to);const promotionRank=piece.power==='pawn'&&(move.to.row===0||move.to.row===7);const promotion=promotionRank?(move.promotion??'queen'):undefined;
   if(promotion&&!promotionPowers.some(power=>power===promotion))return null;
   const next=simulate(state,piece,move.to,promotion), nextTurn=other(state.turn), nextCastling=updateCastling(state.castling,piece,captured), nextEnPassant=enPassantAfter(piece,move.to);
   const recorded={...move,promotion,pieceId:piece.id,capturedPieceId:captured?.id,isCastling:castleTarget(piece,move.to),isEnPassant:!!ep}, halfMoveClock=piece.power==='pawn'||!!captured?0:(state.halfMoveClock??0)+1;
   const future={...next,turn:nextTurn,castling:nextCastling,enPassant:nextEnPassant,halfMoveClock};
   const previousCounts=halfMoveClock===0?{}:state.positionCounts??{[positionHash(state)]:1};
-  const nextHash=positionHash(future); const positionCounts={...previousCounts,[nextHash]:(previousCounts[nextHash]??0)+1};
+  const nextHash=positionHash(future);
+  const previousHash=Object.keys(previousCounts)[0];
+  const legacyCount=previousHash?.includes('|{')?previousCounts[legacyPositionHash(future)]:undefined;
+  const positionCounts={...previousCounts,[nextHash]:(previousCounts[nextHash]??legacyCount??0)+1};
   const promotionsCount = state.promotionsCount ?? {white:0,black:0};
   if(captured?.power==='king') return {...future,lastMove:recorded,history:[...state.history,recorded],positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status:'over',winner:state.turn,reason:'King captured'};
   const canMove=hasLegalMove(future);
@@ -158,7 +274,7 @@ function publicMove({from,to,promotion,pieceId,capturedPieceId,isCastling,isEnPa
   return {from:{...from},to:{...to},promotion,pieceId,capturedPieceId,isCastling,isEnPassant};
 }
 
-export function toPublicState(state:GameState,observer:Side):PublicState {
+export function toPublicState(state:GameState,observer?:Side):PublicState {
   const enPassant=state.enPassant;
   return {
     pieces:state.pieces.map(({id,side,visual,power,square,initialSquare,hasMoved})=>({
@@ -166,10 +282,22 @@ export function toPublicState(state:GameState,observer:Side):PublicState {
       ...(side===observer?{power}:{})
     })),
     turn:state.turn,lastMove:state.lastMove&&publicMove(state.lastMove),history:state.history.map(publicMove),
-    castling:{[observer]:{...state.castling[observer]}},
+    castling:observer?{[observer]:{...state.castling[observer]}}:{},
     enPassant:enPassant&&{target:{...enPassant.target},captureSquare:{...enPassant.captureSquare},pawnId:enPassant.pawnId},
     moveNumber:state.moveNumber,promotionsCount:{...(state.promotionsCount??{white:0,black:0})},
     ownKingInCheck:state.turn===observer?inCheck(state,observer):undefined
+  };
+}
+
+export function toPlayerSessionView(state:GameState,side:Side) {
+  const checked=inCheck(state,state.turn);
+  const ownTurn=state.turn===side;
+  return {
+    state:toPublicState(state,side),
+    legalMoves:ownTurn&&state.status==='playing'
+      ?Object.fromEntries(state.pieces.filter(piece=>piece.side===side).map(piece=>[piece.id,legalMoves(state,piece)])):{},
+    inCheck:checked,
+    checkSquare:checked&&ownTurn?royal(state,side)?.square:undefined,
   };
 }
 
@@ -179,11 +307,18 @@ export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly M
     const next=applyMove(state,move);
     if(next) return {next,fallback:false};
   }
-  // Try every destination in a fixed order when the sampled worlds provide no legal intent.
-  for(const piece of view.pieces) {
+  // Only the controller checks ground-truth legality of these public geometries.
+  const visible=worldFromPublic(view);
+  for(const piece of visible.pieces) {
     if(piece.side!==view.turn) continue;
-    for(let row=0;row<8;row++) for(let col=0;col<8;col++) {
-      const to={row,col};
+    const goals=pseudo(visible,piece);
+    if(piece.power==='king'&&piece.square.row===rank(piece.side)&&piece.square.col===4) {
+      for(const col of [2,6]) {
+        const row=piece.square.row;
+        if(!goals.some(target=>target.row===row&&target.col===col)) goals.push({row,col});
+      }
+    }
+    for(const to of goals.sort((a,b)=>squareIndex(a)-squareIndex(b))) {
       const next=applyMove(state,{from:piece.square,to});
       if(next) return {next,fallback:true};
     }
@@ -279,22 +414,29 @@ export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState,
 
 /** Bipartite matching preserves every power supported by some full initial distribution. */
 function fitsDistribution(roster:Array<{id:string;powers:Power[]}>,fixedId?:string,fixedPower?:Power):boolean {
-  const slots: Array<string|undefined>=Array(powers.length);
-  const byId=new Map(roster.map(unit=>[unit.id,unit.powers]));
-  const place=(id:string,seen:Set<number>):boolean=>{
-    const candidates=id===fixedId?[fixedPower!]:byId.get(id)!;
-    for(let index=0;index<powers.length;index++) {
-      if(seen.has(index)||!candidates.includes(powers[index])) continue;
-      seen.add(index);
-      if(!slots[index]||place(slots[index]!,seen)) {
-        slots[index]=id;
+  const slots=new Int8Array(powers.length).fill(-1);
+  const masks=roster.map(unit=>(unit.id===fixedId?[fixedPower!]:unit.powers)
+    .reduce((mask,power)=>mask|inventorySlots[power],0));
+  let seen=0;
+  const place=(piece:number):boolean=>{
+    let open=masks[piece]&~seen;
+    while(open) {
+      const slot=open&-open;
+      open^=slot;
+      if(seen&slot) continue;
+      seen|=slot;
+      const index=31-Math.clz32(slot);
+      if(slots[index]<0||place(slots[index])) {
+        slots[index]=piece;
         return true;
       }
     }
     return false;
   };
-  return roster.every(unit=>place(unit.id,new Set()));
+  return masks.every((_,index)=>{seen=0;return place(index);});
 }
+const inventorySlots:Record<Power,number>={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
+powers.forEach((power,index)=>{inventorySlots[power]|=1<<index;});
 
 function normaliseDistribution(distribution:BeliefDistribution):BeliefDistribution {
   const total=Object.values(distribution).reduce((sum,weight)=>sum+(weight??0),0);
@@ -357,14 +499,20 @@ function weightedOrder(options:Power[],pieceId:string,beliefs:BeliefState,random
   })).sort((a,b)=>a.priority-b.priority).map(option=>option.power);
 }
 
+type Particle=Record<string,Power>;
+export type BeliefPosterior={particles:Particle[]};
+
 /** Completes hidden powers subject to candidate sets and per-side global capacities. */
-export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, count=2, random:RandomSource=secureRandom):GameState[] {
+export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, count=2, random:RandomSource=secureRandom,
+  deadline=Infinity,posterior?:BeliefPosterior):GameState[] {
   const hidden=publicState.pieces.filter(piece=>piece.power===undefined);
   const base=worldFromPublic(publicState);
   if(!hidden.length) return [reconstructHistory(base,beliefs.observer)];
   const hiddenSide=other(beliefs.observer), limits={...standardCapacity};
+  const promotions=new Map<string,Power>();
   for(const move of publicState.history) {
     if(move.promotion&&move.pieceId&&Array.isArray(beliefs[move.pieceId])) {
+      promotions.set(move.pieceId,move.promotion);
       limits.pawn-=1;
       limits[move.promotion]+=1;
     }
@@ -373,14 +521,46 @@ export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, coun
   }
   const known={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
   for(const piece of publicState.pieces) if(piece.side===hiddenSide&&piece.power) known[piece.power]+=1;
+  const constraints=hidden.map(piece=>{
+    const options=beliefs[piece.id];
+    const forced=publicState.enPassant?.pawnId===piece.id?'pawn':promotions.get(piece.id);
+    return {id:piece.id,powers:forced?[forced]:Array.isArray(options)&&options.length?options:allPowers};
+  });
+  const sampleLimit=posterior&&(hidden.length===1||constraints.every(item=>item.powers.length===1))?1:count;
+  const roster=Object.entries(beliefs).flatMap(([id,available])=>Array.isArray(available)
+    ?[{id,powers:promotions.has(id)?['pawn' as const]:available}]:[]);
   const worlds:GameState[]=[];
-  for(let attempt=0;attempt<count*20&&worlds.length<count;attempt++){
+  const nextParticles:Particle[]=[];
+  const seen=new Set<string>();
+  const accept=(assignment:Particle,allowDuplicate:boolean):boolean=>{
+    const signature=constraints.map(({id})=>assignment[id]).join('/');
+    if(!allowDuplicate&&seen.has(signature)) return false;
+    if(roster.length===16&&publicState.pieces.length<32&&!fitsDistribution(roster.map(unit=>{
+      const fixed=promotions.has(unit.id)?'pawn':assignment[unit.id];
+      return fixed?{id:unit.id,powers:[fixed]}:unit;
+    }))) return false;
+    const world={...base,pieces:base.pieces.map(piece=>assignment[piece.id]?{...piece,power:assignment[piece.id]}:piece)};
+    if(publicState.ownKingInCheck!==undefined&&inCheck(world,beliefs.observer)!==publicState.ownKingInCheck) return false;
+    seen.add(signature);
+    worlds.push(world);
+    nextParticles.push(assignment);
+    return true;
+  };
+  // Preserve one valid particle between turns. Fresh samples keep behavioral priors and diversity responsive.
+  if(posterior&&sampleLimit>1) for(const particle of posterior.particles) {
+    if(performance.now()>=deadline) break;
+    const used={...known}, assignment:Particle={};
+    if(constraints.every(({id,powers})=>{
+      const power=promotions.get(id)??particle[id];
+      if(!powers.includes(power)||++used[power]>limits[power]) return false;
+      assignment[id]=power;
+      return true;
+    })&&used.king===1&&accept(assignment,false)) break;
+  }
+  for(let attempt=0;attempt<count*20&&worlds.length<sampleLimit&&performance.now()<deadline;attempt++){
     const used={...known}, assignment:Record<string,Power>={};
-    const candidates=shuffle(hidden,random).map(piece=>{
-      const options=beliefs[piece.id];
-      const powers:Power[]=publicState.enPassant?.pawnId===piece.id?['pawn']:
-        Array.isArray(options)&&options.length?options:allPowers;
-      return {id:piece.id, powers:weightedOrder(powers,piece.id,beliefs,random)};
+    const candidates=shuffle(constraints,random).map(piece=>{
+      return {id:piece.id, powers:weightedOrder(piece.powers,piece.id,beliefs,random)};
     }).sort((a,b)=>a.powers.length-b.powers.length);
     let remaining=512;
     const assign=(index:number):boolean=>{
@@ -398,24 +578,31 @@ export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, coun
       return false;
     };
     if(!assign(0)) continue;
-    const world={...base,pieces:base.pieces.map(piece=>assignment[piece.id]?{...piece,power:assignment[piece.id]}:piece)};
-    if(publicState.ownKingInCheck===undefined||inCheck(world,beliefs.observer)===publicState.ownKingInCheck) worlds.push(world);
+    accept(assignment,!posterior||attempt>=count*3||constraints.every(item=>item.powers.length===1));
   }
-  return worlds.map(world=>reconstructHistory(world,beliefs.observer));
+  if(posterior) posterior.particles=nextParticles;
+  const reconstructed=new Map<string,GameState>();
+  return worlds.map((world,index)=>{
+    const signature=constraints.map(({id})=>nextParticles[index][id]).join('/');
+    const cached=reconstructed.get(signature);
+    if(cached) return cached;
+    const restored=reconstructHistory(world,beliefs.observer);
+    reconstructed.set(signature,restored);
+    return restored;
+  });
 }
 
 const makePst=(power:Power,endgame:boolean)=>Array.from({length:64},(_,index)=>{const row=Math.floor(index/8),col=index%8,center=3.5-Math.max(Math.abs(3.5-row),Math.abs(3.5-col));if(power==='pawn')return (7-row)*(endgame?7:4)+Math.max(0,3-Math.abs(3.5-col));if(power==='knight')return center*(endgame?9:6)-Math.abs(row-3.5)*(endgame?1:2);if(power==='bishop')return center*(endgame?6:4)+(row===col||row+col===7?3:0);if(power==='rook')return (7-row)*(endgame?2:1)+(col===0||col===7?0:2);if(power==='queen')return center*(endgame?3:2);return endgame?center*8:((row>=6?8:0)-Math.max(0,center)*2);});
 const pstMid:Record<Power,number[]>=Object.fromEntries((['pawn','knight','bishop','rook','queen','king'] as Power[]).map(power=>[power,makePst(power,false)])) as Record<Power,number[]>;
 const pstEnd:Record<Power,number[]>=Object.fromEntries((['pawn','knight','bishop','rook','queen','king'] as Power[]).map(power=>[power,makePst(power,true)])) as Record<Power,number[]>;
 const phaseWeight:Record<Power,number>={pawn:0,knight:1,bishop:1,rook:2,queen:4,king:0};
-function gamePhase(state:GameState){return Math.min(1,state.pieces.reduce((sum,piece)=>sum+phaseWeight[piece.power],0)/24);}
-function pstBonus(piece:Piece,phase:number):number{const row=piece.side==='white'?7-piece.square.row:piece.square.row,index=row*8+piece.square.col;return pstMid[piece.power][index]*phase+pstEnd[piece.power][index]*(1-phase);}
+function gamePhase(state:GameState){return Math.min(1,positionSummary(state).phase/24);}
 function mobilityScore(state:GameState,side:Side){const weights:Record<Power,number>={pawn:1,knight:2,bishop:3,rook:3,queen:4,king:1};return state.pieces.filter(piece=>piece.side===side).reduce((sum,piece)=>sum+pseudo(state,piece).length*weights[piece.power],0);}
 function kingSafety(state:GameState,side:Side,phase:number){const king=royal(state,side);if(!king)return 0;const direction=side==='white'?-1:1;let shield=0;for(let offset=-1;offset<=1;offset+=1){const square={row:king.square.row+direction,col:king.square.col+offset};if(state.pieces.some(piece=>piece.side===side&&piece.power==='pawn'&&same(piece.square,square)))shield+=8;}return shield*phase;}
 
 const centerDistance=(square:Square)=>Math.max(Math.abs(3.5-square.row),Math.abs(3.5-square.col));
 const chebyshev=(a:Square,b:Square)=>Math.max(Math.abs(a.row-b.row),Math.abs(a.col-b.col));
-function materialEdge(state:GameState,forSide:Side){const enemy=other(forSide);const sum=(side:Side)=>state.pieces.filter(piece=>piece.side===side).reduce((total,piece)=>total+value[piece.power],0);return sum(forSide)-sum(enemy);}
+function materialEdge(state:GameState,forSide:Side){return positionSummary(state).material*(forSide==='black'?1:-1);}
 /** Area reachable without crossing the mating side's current attack lines. */
 function kingRegion(state:GameState,king:Piece,attacker:Side):number {
   const board={...state,pieces:state.pieces.filter(piece=>piece.id!==king.id)};
@@ -540,32 +727,35 @@ function promotionUrgency(state:GameState,forSide:Side):number {
 const DRAW_SCORE=0;
 const MATE_SCORE=1000000;
 
-export function evaluateChampion(state:GameState,forSide:Side='black'):number {
+export function evaluateChampion(state:GameState,forSide:Side='black',full=true):number {
   if(state.status==='over')return state.winner?(state.winner===forSide?MATE_SCORE:-MATE_SCORE):DRAW_SCORE;
-  const enemy=other(forSide); let score=0;const phase=gamePhase(state);
+  const enemy=other(forSide), phase=gamePhase(state), summary=positionSummary(state);
+  const sign=forSide==='black'?1:-1;
+  let score=(summary.material+summary.mid*phase+summary.end*(1-phase))*sign;
   for(const piece of state.pieces){
     const sign=piece.side===forSide?1:-1;
-    let contribution=value[piece.power]+pstBonus(piece,phase);
-    const attacked=isAttacked(state,piece.square,enemy), defended=isAttacked(state,piece.square,piece.side);
+    if(piece.power==='king'||!full&&piece.side!==state.turn) continue;
+    const attacked=isAttacked(state,piece.square,other(piece.side)), defended=attacked&&isAttacked(state,piece.square,piece.side);
     // Stronger hanging-piece logic: almost full value loss when hanging, extra for high-value
-    if(attacked&&!defended&&piece.power!=='king'){
+    if(attacked&&!defended){
       const hangFactor=piece.power==='queen'||piece.power==='rook'?1.05:0.92;
-      contribution-=value[piece.power]*hangFactor;
+      score-=sign*value[piece.power]*hangFactor;
     }
-    score+=sign*contribution;
   }
   // More aggressive check rewards / penalties
   if(inCheck(state,enemy)) score+=40+Math.round(phase*45);
   if(inCheck(state,forSide)) score-=55+Math.round(phase*45);
-  score+=(mobilityScore(state,forSide)-mobilityScore(state,enemy))*((phase*2.2+1)/3);
+  if(full) score+=(mobilityScore(state,forSide)-mobilityScore(state,enemy))*((phase*2.2+1)/3);
   score+=kingSafety(state,forSide,phase)-kingSafety(state,enemy,phase);
   score+=mopUpBonus(state,forSide)-mopUpBonus(state,enemy);
   score-=kingRadiusExposurePenalty(state,forSide);
   score+=kingRadiusExposurePenalty(state,enemy)*0.7;
   // Core new terms for the reported problems
-  score-=infiltratorPenalty(state,forSide);           // punish enemy pieces deep on our side
-  score+=infiltratorPenalty(state,enemy)*0.85;       // reward our own infiltration
-  score+=attackPressure(state,forSide)-attackPressure(state,enemy)*0.7;
+  if(full) {
+    score-=infiltratorPenalty(state,forSide);
+    score+=infiltratorPenalty(state,enemy)*0.85;
+    score+=attackPressure(state,forSide)-attackPressure(state,enemy)*0.7;
+  }
   score+=promotionUrgency(state,forSide)-promotionUrgency(state,enemy);
   // A draw is especially costly while ahead: avoid shuffling into the 50-move/repetition boundary.
   const edge=materialEdge(state,forSide);
@@ -578,9 +768,42 @@ export function evaluateChampion(state:GameState,forSide:Side='black'):number {
 
 const zobristTable=new Int32Array(2*64*6+64);let zobristSeed=0x6d2b79f5;for(let index=0;index<zobristTable.length;index+=1){zobristSeed|=0;zobristSeed=(zobristSeed+0x6d2b79f5)|0;let value=zobristSeed;value=Math.imul(value^(value>>>15),1|value);value^=value+Math.imul(value^(value>>>7),61|value);zobristTable[index]=value^(value>>>14);}
 const powerIndex:Record<Power,number>={pawn:0,knight:1,bishop:2,rook:3,queen:4,king:5};
-export function zobristHash(state:GameState):number{let hash=state.turn==='white'?0x9e3779b9:0x85ebca6b;for(const piece of state.pieces){const index=((piece.side==='white'?0:1)*64+piece.square.row*8+piece.square.col)*6+powerIndex[piece.power];hash^=zobristTable[index];if(piece.hasMoved)hash^=zobristTable[768+piece.square.row*8+piece.square.col];}const rights=state.castling;hash^=rights.white.kingSide?0x13579bdf:0;hash^=rights.white.queenSide?0x2468ace0:0;hash^=rights.black.kingSide?0x369c2581:0;hash^=rights.black.queenSide?0x48ace013:0;if(state.enPassant)hash^=zobristTable[768+state.enPassant.target.row*8+state.enPassant.target.col];return hash|0;}
+type PositionSummary={placement:string;hash:number;material:number;phase:number;mid:number;end:number};
+function editSummary(summary:PositionSummary,piece:Piece,delta:number) {
+  const index=squareIndex(piece.square), white=piece.side==='white', power=piece.power;
+  const tableIndex=(white?56-(index&56)+(index&7):index);
+  const sign=white?-delta:delta;
+  summary.material+=sign*value[power];
+  summary.phase+=delta*phaseWeight[power];
+  summary.mid+=sign*pstMid[power][tableIndex];
+  summary.end+=sign*pstEnd[power][tableIndex];
+  summary.hash^=zobristTable[((white?0:1)*64+index)*6+powerIndex[power]];
+  if(piece.hasMoved) summary.hash^=zobristTable[768+index];
+  const mark=delta<0?'.':String.fromCharCode(65+powerIndex[power]+(white?0:6));
+  summary.placement=summary.placement.slice(0,index)+mark+summary.placement.slice(index+1);
+}
+function positionSummary(state:GameState):PositionSummary {
+  const board=boardIndex(state);
+  if(!board.summary) {
+    board.summary={placement:'.'.repeat(64),hash:0,material:0,phase:0,mid:0,end:0};
+    for(const piece of state.pieces) editSummary(board.summary,piece,1);
+  }
+  return board.summary;
+}
+export function zobristHash(state:GameState):number {
+  let hash=positionSummary(state).hash^(state.turn==='white'?0x9e3779b9:0x85ebca6b);
+  const rights=state.castling;
+  hash^=rights.white.kingSide?0x13579bdf:0;
+  hash^=rights.white.queenSide?0x2468ace0:0;
+  hash^=rights.black.kingSide?0x369c2581:0;
+  hash^=rights.black.queenSide?0x48ace013:0;
+  if(state.enPassant) hash^=zobristTable[768+squareIndex(state.enPassant.target)];
+  return hash;
+}
 export type SearchTelemetry = { nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number };
-type SearchContext = { deadline: number; table: Map<string, number>; timedOut: boolean; aiSide: Side; killers: Map<number,string[]>; history: Map<string,number>; telemetry?:SearchTelemetry; drawValue?:number };
+type SearchEntry={depth:number;score:number;bound:'exact'|'lower'|'upper';move:string};
+type SearchContext = { deadline: number; table: Map<string, SearchEntry>; timedOut: boolean; aiSide: Side; killers: Map<number,string[]>; history: Map<string,number>; telemetry?:SearchTelemetry; drawValue?:number };
+const MAX_SEARCH_ENTRIES=8192;
 export const AI_SEARCH_TIME_BUDGET_MS=1800;
 const DIRECT_SEARCH_TIME_BUDGET_MS=250;
 const QUIESCENCE_DEPTH=4;
@@ -593,14 +816,14 @@ function rootDrawValue(state:GameState,side:Side) {
 function restoreTtScore(score:number,ply:number){return score>=MATE_TT_THRESHOLD?score-ply:score<=-MATE_TT_THRESHOLD?score+ply:score;}
 function storeTtScore(score:number,ply:number){return score>=MATE_TT_THRESHOLD?score+ply:score<=-MATE_TT_THRESHOLD?score-ply:score;}
 function isCaptureMove(state:GameState,move:Move):boolean{const target=at(state,move.to);return !!target&&target.side!==state.turn||!!enPassantTarget(state,at(state,move.from)!,move.to);}
-function isPromotionMove(state:GameState,move:Move):boolean { const piece=at(state,move.from); return !!piece&&piece.power==='pawn'&&(move.to.row===0||move.to.row===7); }
-function givesCheckAfter(state:GameState,move:Move):boolean{const moving=at(state,move.from);if(!moving)return false;const next=simulate(state,moving,move.to,move.promotion);return inCheck(next,other(state.turn));}
+function givesCheckAfter(state:GameState,move:Move):boolean{const moving=at(state,move.from);return !!moving&&attackedAfter(state,moving,move.to,other(state.turn),move.promotion);}
 function quiescence(state:GameState,alpha:number,beta:number,aiSide:Side,depthGuard=8,context?:SearchContext,ply=0):number{
   if(context){context.telemetry??={nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0};context.telemetry.quiescenceNodes+=1;}
   const terminal=terminalScore(state,aiSide,ply,context?.drawValue);if(terminal!==undefined)return terminal;
   if(context&&performance.now()>=context.deadline){context.timedOut=true;return evaluateChampion(state,aiSide);}
-  const moves=allLegalMoves(state,state.turn);if(!moves.length)return inCheck(state,state.turn)?(state.turn===aiSide?-MATE_SCORE+ply:MATE_SCORE-ply):DRAW_SCORE;
-  const maximizing=state.turn===aiSide, evading=inCheck(state,state.turn), standPat=evaluateChampion(state,aiSide);
+  const maximizing=state.turn===aiSide, evading=inCheck(state,state.turn);
+  if(ply===0&&!hasLegalMove(state)) return evading?(maximizing?-MATE_SCORE:MATE_SCORE):DRAW_SCORE;
+  const standPat=evaluateChampion(state,aiSide,state.pieces.length<=8);
   // A side in check cannot "stand pat" - it must resolve the check, even via a quiet move, so every legal evasion is searched.
   if(depthGuard<=-2) return standPat;
   if(!evading){
@@ -608,11 +831,20 @@ function quiescence(state:GameState,alpha:number,beta:number,aiSide:Side,depthGu
     if(maximizing){if(standPat>=beta)return beta;alpha=Math.max(alpha,standPat);}else{if(standPat<=alpha)return alpha;beta=Math.min(beta,standPat);}
   }
   // Prioritise captures of high-value / infiltrating pieces and checks; when in check, every legal escape is a candidate
-  const noisyMoves=(evading?moves:moves.filter(move=>isCaptureMove(state,move)||isPromotionMove(state,move)||givesCheckAfter(state,move)))
+  const noisy:Move[]=[];
+  for(const piece of state.pieces) {
+    if(piece.side!==state.turn) continue;
+    for(const to of pseudo(state,piece)) {
+      const tactical=evading||at(state,to)||enPassantTarget(state,piece,to)||piece.power==='pawn'&&to.row===rank(other(piece.side));
+      if(!tactical&&(depthGuard!==QUIESCENCE_DEPTH||state.pieces.length>12||!attackedAfter(state,piece,to,other(piece.side)))) continue;
+      if(keepsKingSafe(state,piece,to)) noisy.push(...moveChoices(piece,to));
+    }
+  }
+  const noisyMoves=noisy
     .map(move=>({move,order:moveOrderValue(state,move)}))
     .sort((a,b)=>b.order-a.order);
   if(!noisyMoves.length)return standPat;
-  for(const {move} of noisyMoves){if(context&&performance.now()>=context.deadline){context.timedOut=true;break;}const next=applyMove(state,move);if(!next)continue;const score=quiescence(next,alpha,beta,aiSide,depthGuard-1,context,ply+1);if(maximizing){alpha=Math.max(alpha,score);if(alpha>=beta)break;}else{beta=Math.min(beta,score);if(beta<=alpha)break;}}
+  for(const {move} of noisyMoves){if(context&&performance.now()>=context.deadline){context.timedOut=true;break;}const next=applyGeneratedMove(state,move);if(!next)continue;const score=quiescence(next,alpha,beta,aiSide,depthGuard-1,context,ply+1);if(maximizing){alpha=Math.max(alpha,score);if(alpha>=beta)break;}else{beta=Math.min(beta,score);if(beta<=alpha)break;}}
   return maximizing?alpha:beta;
 }
 export function moveKey(move:Move){return `${key(move.from)}-${key(move.to)}-${move.promotion??''}`;}
@@ -628,11 +860,10 @@ function moveOrderValue(state:GameState,move:Move,context?:SearchContext,ply=0):
     if(captured.power==='queen'||captured.power==='rook') score+=800;
     if(!isAttacked(state,move.to,captured.side)) score+=250; // free/undefended capture: good regardless of guessed power
   }
-  const next=moving?simulate(state,moving,move.to,move.promotion):undefined;
-  if(next&&inCheck(next,other(state.turn))) score+=6500; // checks first
+  if(givesCheckAfter(state,move)) score+=6500;
   // Prefer moves that attack the enemy king more closely in endgames
-  if(next){
-    const theirKing=royal(next,other(state.turn));
+  if(state.pieces.length<=8){
+    const theirKing=royal(state,other(state.turn));
     if(theirKing&&moving){
       const before=chebyshev(moving.square,theirKing.square);
       const after=chebyshev(move.to,theirKing.square);
@@ -644,12 +875,12 @@ function moveOrderValue(state:GameState,move:Move,context?:SearchContext,ply=0):
   score+=context?.history.get(id)??0;
   return score;
 }
-function positionKey(state:GameState,depth:number,extension:number,drawValue:number){
+function positionKey(state:GameState,extension:number,drawValue:number){
   // Positions before the most recent irreversible move cannot recur.
   const reversible=state.halfMoveClock??0;
   const counts=reversible?Object.entries(state.positionCounts??{})
     .sort(([a],[b])=>a.localeCompare(b)).map(([hash,count])=>`${hash}:${count}`).join(';'):'';
-  return `${zobristHash(state)}|${depth}|${extension}|${drawValue}|${reversible}|${counts}`;
+  return `${zobristHash(state)}|${positionHash(state)}|${extension}|${drawValue}|${reversible}|${counts}`;
 }
 
 function createsTacticalThreat(before:GameState,after:GameState,move:Move):boolean {
@@ -674,21 +905,37 @@ export function search(state:GameState,depth:number,alpha=-Infinity,beta=Infinit
   const aiSide=context.aiSide,terminal=terminalScore(state,aiSide,ply,context.drawValue);if(terminal!==undefined)return terminal;
   if(context&&performance.now()>=context.deadline){context.timedOut=true;return evaluateChampion(state,aiSide);}
   if(depth<=0)return quiescence(state,alpha,beta,aiSide,QUIESCENCE_DEPTH,context,ply);
-  const cacheKey=positionKey(state,depth,extension,context.drawValue??0), alphaStart=alpha, betaStart=beta;
+  alpha=Math.max(alpha,-MATE_SCORE+ply);
+  beta=Math.min(beta,MATE_SCORE-ply);
+  if(alpha>=beta) return alpha;
+  const cacheKey=positionKey(state,extension,context.drawValue??0), alphaStart=alpha, betaStart=beta;
   const cached=context.table.get(cacheKey);
-  if(cached!==undefined){context.telemetry.ttHits+=1;return restoreTtScore(cached,ply);}
+  if(cached) {
+    context.telemetry.ttHits++;
+    const score=restoreTtScore(cached.score,ply);
+    if(cached.depth>=depth&&(cached.bound==='exact'||cached.bound==='lower'&&score>=beta||cached.bound==='upper'&&score<=alpha)) return score;
+  }
   const moves=allLegalMoves(state,state.turn)
-    .map(move=>({move,order:moveOrderValue(state,move,context,ply)}))
+    .map(move=>({move,order:cached?.move===moveKey(move)?1e7:moveOrderValue(state,move,context,ply)}))
     .sort((a,b)=>b.order-a.order);
   if(!moves.length)return inCheck(state,state.turn)?(state.turn===aiSide?-MATE_SCORE+ply:MATE_SCORE-ply):DRAW_SCORE;
-  const maximizing=state.turn===aiSide; let best=maximizing?-Infinity:Infinity;
-  for(const {move} of moves){if(performance.now()>=context.deadline){context.timedOut=true;break;} const next=applyMove(state,move); if(!next) continue;
+  const maximizing=state.turn===aiSide; let best=maximizing?-Infinity:Infinity,bestMove='',first=true;
+  for(const {move} of moves){if(performance.now()>=context.deadline){context.timedOut=true;break;} const next=applyGeneratedMove(state,move); if(!next) continue;
     const extend=depth===1&&extension>0&&!isCaptureMove(state,move)&&createsTacticalThreat(state,next,move)?1:0;
-    const score=search(next,depth-1+extend,alpha,beta,context,ply+1,extension-extend);
+    const nextDepth=depth-1+extend;
+    const scout=!first&&nextDepth>0&&beta-alpha>0.01&&(maximizing?Number.isFinite(alpha):Number.isFinite(beta));
+    const probeAlpha=scout&&!maximizing?beta-0.01:alpha;
+    const probeBeta=scout&&maximizing?alpha+0.01:beta;
+    let score=search(next,nextDepth,probeAlpha,probeBeta,context,ply+1,extension-extend);
+    if(scout&&!context.timedOut&&score>alpha&&score<beta) score=search(next,nextDepth,alpha,beta,context,ply+1,extension-extend);
+    first=false;
+    if(maximizing?score>best:score<best) bestMove=moveKey(move);
     if(maximizing){best=Math.max(best,score);alpha=Math.max(alpha,best);}else{best=Math.min(best,score);beta=Math.min(beta,best);} if(beta<=alpha){if(context&&!isCaptureMove(state,move)){const id=moveKey(move),list=context.killers.get(ply)??[];if(!list.includes(id))context.killers.set(ply,[id,...list].slice(0,2));context.history.set(id,(context.history.get(id)??0)+depth*depth);}break;}
   }
-  if(!context.timedOut&&best>alphaStart&&best<betaStart){
-    context.table.set(cacheKey,storeTtScore(best,ply));
+  if(!context.timedOut&&(!cached||cached.depth<=depth)){
+    if(!cached&&context.table.size>=MAX_SEARCH_ENTRIES) context.table.delete(context.table.keys().next().value!);
+    context.table.set(cacheKey,{depth,score:storeTtScore(best,ply),move:bestMove,
+      bound:best<=alphaStart?'upper':best>=betaStart?'lower':'exact'});
     context.telemetry.ttStores+=1;
   }
   return best;
@@ -705,10 +952,9 @@ function recaptureGain(state:GameState,target:Square,depth:number,beta:number):n
   let best=0;
   const attackers=state.pieces.filter(piece=>piece.side===state.turn).sort((a,b)=>value[a.power]-value[b.power]);
   for(const attacker of attackers) {
-    if(!pseudo(state,attacker).some(to=>same(to,target))) continue;
+    if(!attacksFrom(state,attacker,target)||!keepsKingSafe(state,attacker,target)) continue;
     for(const move of moveChoices(attacker,target)) {
       const next=simulate(state,attacker,target,move.promotion);
-      if(inCheck(next,attacker.side)) continue;
       if(victim.power==='king') return MATE_SCORE;
       const gain=exchangeGain(victim,move.promotion);
       if(gain<=best) continue;
@@ -721,20 +967,26 @@ function recaptureGain(state:GameState,target:Square,depth:number,beta:number):n
 }
 
 /** Check every immediate reply before starting time-limited planning. */
-function immediateReplyLoss(state: GameState, baseline = false): number {
+function immediateReplyLoss(state:GameState,baseline=false,deadline=Infinity,progress?:{completed:boolean}):number {
   let worstLoss=0;
   const attackerSide=state.turn, defenderSide=other(attackerSide);
   for(const attacker of state.pieces){
     if(attacker.side!==attackerSide) continue;
+    if(performance.now()>=deadline) {
+      if(progress) progress.completed=false;
+      return worstLoss;
+    }
     for(const target of pseudo(state,attacker)){
       const captured=at(state,target)??(enPassantTarget(state,attacker,target)?at(state,state.enPassant!.captureSquare):undefined);
       for(const move of moveChoices(attacker,target)) {
         if(baseline&&move.promotion&&move.promotion!=='queen') continue;
-        const reply={...simulate(state,attacker,target,move.promotion),turn:defenderSide,enPassant:enPassantAfter(attacker,target)};
-        const checking=inCheck(reply,defenderSide);
-        if(!captured&&!move.promotion&&!checking||inCheck(reply,attackerSide)) continue;
-        if(captured?.power==='king'||checking&&!hasLegalMove(reply)) return MATE_SCORE-2;
+        const checking=attackedAfter(state,attacker,target,defenderSide,move.promotion);
+        if(!captured&&!move.promotion&&!checking||!keepsKingSafe(state,attacker,target)) continue;
+        if(captured?.power==='king') return MATE_SCORE-2;
         const gain=exchangeGain(captured,move.promotion);
+        if(!checking&&gain<=worstLoss) continue;
+        const reply={...simulate(state,attacker,target,move.promotion),turn:defenderSide,enPassant:enPassantAfter(attacker,target)};
+        if(checking&&!hasLegalMove(reply)) return MATE_SCORE-2;
         if(gain<=worstLoss) continue;
         if(baseline) {
           const canRecapture=reply.pieces.some(piece=>piece.side===defenderSide&&
@@ -754,13 +1006,14 @@ function robustScore(scores:number[]):number {
   return average*0.72+Math.min(...scores)*0.28;
 }
 
-function forcedWin(state:GameState,side:Side,remaining:number,deadline:number):boolean {
+function forcedWin(state:GameState,side:Side,remaining:number,deadline:number,work:{nodes:number}):boolean {
+  work.nodes++;
   if(state.status==='over') return state.winner===side;
   if(!remaining||performance.now()>=deadline) return false;
   const moves=allLegalMoves(state,state.turn).map(move=>({move,order:moveOrderValue(state,move)}))
     .sort((a,b)=>b.order-a.order);
   if(!moves.length) return state.turn!==side&&inCheck(state,state.turn);
-  const wins=({move}:typeof moves[number])=>forcedWin(applyMove(state,move)!,side,remaining-1,deadline);
+  const wins=({move}:typeof moves[number])=>forcedWin(applyGeneratedMove(state,move)!,side,remaining-1,deadline,work);
   return state.turn===side?moves.some(wins):moves.every(wins);
 }
 
@@ -770,17 +1023,49 @@ function observedReply(state:GameState):string {
     state.enPassant?.pawnId??'',Number(inCheck(state,state.turn)),state.reason??''].join('|');
 }
 
+function apparentValue(state:GameState,piece:Piece):number {
+  // An opponent can recognize public specials and motion shapes, but they cannot
+  // price an unknown capture using our private assignment.
+  let mask=63;
+  for(const move of state.history) {
+    if(move.pieceId!==piece.id) continue;
+    if(move.promotion) {mask=1<<powerIndex[move.promotion];continue;}
+    if(move.isCastling) {mask=1<<powerIndex.king;continue;}
+    if(move.isEnPassant) {mask=1<<powerIndex.pawn;continue;}
+    const dr=move.to.row-move.from.row,dc=move.to.col-move.from.col;
+    const distance=Math.max(Math.abs(dr),Math.abs(dc));
+    let possible=0;
+    if(distance===1) possible|=1<<powerIndex.king;
+    if(Math.abs(dr*dc)===2) possible|=1<<powerIndex.knight;
+    if(Math.abs(dr)===Math.abs(dc)) possible|=(1<<powerIndex.bishop)|(1<<powerIndex.queen);
+    if(dr===0||dc===0) possible|=(1<<powerIndex.rook)|(1<<powerIndex.queen);
+    const pawnForward=dr*direction(piece.side);
+    if(pawnForward===1&&Math.abs(dc)<2||pawnForward===2&&!dc) possible|=1<<powerIndex.pawn;
+    mask&=possible;
+  }
+  let total=0, count=0;
+  for(const power of allPowers) if(mask&(1<<powerIndex[power])) {
+    const prior=standardCapacity[power];
+    total+=(power==='king'?value.queen:value[power])*prior;
+    count+=prior;
+  }
+  return count?total/count:value.knight;
+}
+
 /** The reply is public. Our continuation must be the same in worlds with that reply. */
 function planSharedReply(positions:GameState[],side:Side,deadline:number):number|undefined {
   const branches=new Map<string,Array<{world:number;state:GameState;order:number}>>();
   const considered=new Set<string>();
+  const apparent=new Map(positions[0].pieces.filter(piece=>piece.side===side).map(piece=>[piece.id,apparentValue(positions[0],piece)]));
   for(const [world,state] of positions.entries()) {
     if(performance.now()>=deadline) return;
     if(state.status==='over') continue;
     const replies=allLegalMoves(state,state.turn).map(move=>{
-      const next=applyMove(state,move)!;
+      const next=applyGeneratedMove(state,move)!;
       const score=terminalScore(next,side,2,rootDrawValue(state,side));
-      const order=score??(materialEdge(next,side)-moveOrderValue(state,move)*0.015);
+      const victim=next.lastMove?.capturedPieceId;
+      const check=inCheck(next,side);
+      const order=score??(-(victim?apparent.get(victim)??0:0)-exchangeGain(undefined,move.promotion)-(check?80:0));
       return {id:observedReply(next),world,state:next,order};
     }).sort((a,b)=>a.order-b.order);
     for(const reply of replies) {
@@ -822,37 +1107,57 @@ function planSharedReply(positions:GameState[],side:Side,deadline:number):number
 
 type RootEvidence = {
   coverage:number; immediateMates:number; worstReplyLoss:number; draws:number;
-  searchedDepth?:number; tacticalExtensions?:number; forcedMatePlies?:number; sharedReplyScore?:number;
+  searchedDepth?:number; tacticalExtensions?:number; forcedMatePlies?:number; sharedReplyScore?:number; screenedWorlds?:number;
 };
 export type AiCandidate = {move:Move;perWorld:number[];average:number;evidence?:RootEvidence};
-export type AiSearchReport = { elapsedMs:number; completedDepth:number; nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number; sampledWorlds:number; perWorldRootScores:number[]; finalCandidateScores:AiCandidate[]; selectedMove:Move|null; timedOut:boolean; rootCandidates:number };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange' };
+export type DecisionSource='PROVEN_MATE'|'FORCED_LEGAL_MOVE'|'COMPLETED_SEARCH'|'PARTIAL_SEARCH'|'TACTICAL_SHORTCUT'|'BUDGET_FALLBACK'|'WORKER_FALLBACK'|'ERROR_FALLBACK';
+export type AiSearchReport = {
+  elapsedMs:number; completedDepth:number; nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number;
+  sampledWorlds:number; perWorldRootScores:number[]; finalCandidateScores:AiCandidate[]; selectedMove:Move|null;
+  timedOut:boolean; rootCandidates:number; source?:DecisionSource; termination?:string; attemptedDepth?:number; mateNodes?:number;
+  screenedCandidates?:number; deeplySearchedWorlds?:number; distinctWorlds?:number; matePlies?:number;
+  proofScope?:'resolved powers and public draw history';
+  stages?:{belief:number; generation:number; screening:number; mate:number; search:number; planning:number};
+};
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior };
+
+export function workerFallbackReport(source:'WORKER_FALLBACK'|'ERROR_FALLBACK',elapsedMs:number):AiSearchReport {
+  return {source,termination:source==='WORKER_FALLBACK'?'worker deadline':'worker error or unavailable',elapsedMs,
+    completedDepth:0,nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0,sampledWorlds:0,perWorldRootScores:[],
+    finalCandidateScores:[],selectedMove:null,timedOut:source==='WORKER_FALLBACK',rootCandidates:0};
+}
 
 export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefState,options:AiSearchOptions={}):Promise<AiSearchReport> {
   const aiSide=beliefs.observer;
   const budget=options.timeBudgetMs??AI_SEARCH_TIME_BUDGET_MS;
   const startTime=performance.now(), deadline=startTime+budget;
-  const worlds=sampledWorlds(publicState,beliefs,3,options.random);
+  const deadlineEnabled=budget>0;
+  const worlds=sampledWorlds(publicState,beliefs,3,options.random,deadlineEnabled?deadline:Infinity,options.posterior);
+  const afterBelief=performance.now();
   const assignments=worlds.map(world=>world.pieces.map(piece=>piece.power).join('/'));
   const distinct=new Set(assignments);
   const candidates=new Map<string,{move:Move; positions:Array<GameState|null>}>();
+  let generatedComplete=true;
   const lastOwnMove=publicState.history.length>=2?publicState.history[publicState.history.length-2]:undefined;
   for(const [index,world] of worlds.entries()){
+    if(deadlineEnabled&&index>0&&performance.now()>=deadline) {generatedComplete=false;break;}
     const duplicate=assignments.indexOf(assignments[index]);
     if(duplicate!==index) {
       for(const candidate of candidates.values()) candidate.positions[index]=candidate.positions[duplicate];
       continue;
     }
     for(const move of allLegalMoves(world,aiSide)){
+      if(deadlineEnabled&&candidates.size&&performance.now()>=deadline) {generatedComplete=false;break;}
       const id=moveKey(move);
       const candidate=candidates.get(id)??{move,positions:worlds.map(()=>null)};
-      candidate.positions[index]=applyMove(world,move);
+      candidate.positions[index]=applyGeneratedMove(world,move);
       candidates.set(id,candidate);
     }
   }
-  // Finish the immediate defense pass before reserving time for deeper search.
+  const afterGeneration=performance.now();
+  // Rank fully screened moves first, with valid ordinary intents available on a tight deadline.
   const ordered=[...candidates.values()].map(({move,positions})=>{
-    const evidence:RootEvidence={coverage:positions.filter(Boolean).length,immediateMates:0,worstReplyLoss:0,draws:0};
+    const evidence:RootEvidence={coverage:positions.filter(Boolean).length,immediateMates:0,worstReplyLoss:0,draws:0,screenedWorlds:0};
     const perWorld:number[]=[];
     for(const [index,position] of positions.entries()) {
       const duplicate=assignments.indexOf(assignments[index]);
@@ -866,8 +1171,12 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
         if(!position) return -MATE_SCORE;
         const terminal=terminalScore(position,aiSide,1,rootDrawValue(worlds[index],aiSide));
         if(position.status==='over'&&!position.winner) evidence.draws++;
-        if(terminal!==undefined) return terminal;
-        const loss=immediateReplyLoss(position,options.safety==='one-recapture');
+        if(terminal!==undefined) { evidence.screenedWorlds!++; return terminal; }
+        if(deadlineEnabled&&performance.now()>=deadline) return -50000;
+        const progress={completed:true};
+        const loss=immediateReplyLoss(position,options.safety==='one-recapture',deadlineEnabled?deadline:Infinity,progress);
+        if(!progress.completed) return -50000;
+        evidence.screenedWorlds!++;
         if(loss>=MATE_SCORE-2) { evidence.immediateMates++; return -loss; }
         evidence.worstReplyLoss=Math.max(evidence.worstReplyLoss,loss);
         const gain=materialEdge(position,aiSide)-materialEdge(worlds[index],aiSide);
@@ -880,6 +1189,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     const priority=robustScore(perWorld);
     return {move,positions,perWorld,average,priority,evidence,coverage:evidence.coverage,immediateMates:evidence.immediateMates};
   }).sort((a,b)=>a.immediateMates-b.immediateMates||b.coverage-a.coverage||b.priority-a.priority);
+  const afterScreening=performance.now(), mateWork={nodes:0};
   const first=ordered[0];
   const isSearchable=(candidate:typeof first)=>candidate.coverage===first?.coverage&&candidate.immediateMates===first?.immediateMates;
   const searchable=ordered.filter(isSearchable);
@@ -895,7 +1205,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       for(const candidate of searchable) {
         if(plies>1&&performance.now()>=mateDeadline) break;
         const next=candidate.positions[0];
-        if(next&&forcedWin(next,aiSide,plies-1,mateDeadline)) {
+        if(next&&forcedWin(next,aiSide,plies-1,mateDeadline,mateWork)) {
           candidate.evidence.forcedMatePlies=plies;
           candidate.average=MATE_SCORE-plies;
           candidate.priority=MATE_SCORE-plies;
@@ -906,18 +1216,36 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     }
     searchable.sort((a,b)=>b.priority-a.priority);
   }
-  const table=new Map<string,number>();
+  const afterMate=performance.now();
+  const table=new Map<string,SearchEntry>();
   const telemetry:SearchTelemetry={nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0};
-  let completedDepth=0, timedOut=performance.now()>=deadline;
+  let completedDepth=0, attemptedDepth=0, timedOut=performance.now()>=deadline;
+  const searchedWorlds=new Set<number>();
   const asReport=({move,perWorld,average,evidence}:typeof first):AiCandidate=>({move,perWorld,average,evidence});
   const excluded=ordered.filter(candidate=>!isSearchable(candidate)).map(asReport);
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
-  const searchDeadline=planning?deadline-budget*0.24:deadline;
-  for(let depth=1;searchable.length&&!timedOut&&depth<=9&&!searchable[0].evidence.forcedMatePlies;depth+=1){
-    const context:SearchContext={deadline:searchDeadline,table,timedOut:false,aiSide,killers:new Map(),history:new Map(),telemetry};
+  const screenAgreement=searchable[0]?Math.max(...searchable[0].perWorld)-Math.min(...searchable[0].perWorld):0;
+  const searchDeadline=planning?deadline-budget*(screenAgreement>300?0.22:0.12):deadline;
+  const context:SearchContext={deadline:searchDeadline,table,timedOut:false,aiSide,killers:new Map(),history:new Map(),telemetry};
+  const forcedLegal=generatedComplete&&resolved&&distinct.size===1&&ordered.length===1;
+  let previousLayer=new Map<string,AiCandidate>();
+  let stable=0;
+  for(let depth=1;searchable.length&&!timedOut&&depth<=9&&!forcedLegal&&!searchable[0].evidence.forcedMatePlies;depth+=1){
+    attemptedDepth=depth;
     const depthScores:Array<AiCandidate & {priority:number;tacticalPriority:number}>=[];
-    for(const {move,positions,priority,evidence} of searchable){
+    const dense=worlds[0].pieces.length>12&&searchable.length>16;
+    const shortlisted=dense?searchable.filter((candidate,index)=>{
+      // Keep forcing moves, credible tactics and the candidates nearest the lead. In
+      // shallow iterations, every candidate retains its independently screened score.
+      const {move,positions}=candidate;
+      const lead=previousLayer.get(moveKey(searchable[0].move));
+      const prior=previousLayer.get(moveKey(move));
+      return index<(depth===1?8:6)||!!move.promotion
+        ||positions.some(position=>position&&(position.status==='over'&&position.winner===aiSide||inCheck(position,position.turn)))
+        ||depth>1&&!!prior&&!!lead&&lead.average-prior.average<100;
+    }):searchable;
+    for(const {move,positions,priority,evidence} of shortlisted){
       if(performance.now()>=searchDeadline){context.timedOut=true;break;}
       const perWorld:number[]=[];
       const extended:boolean[]=[];
@@ -929,9 +1257,16 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
           continue;
         }
         context.drawValue=rootDrawValue(worlds[index],aiSide);
-        const tactical=!!next&&!isCaptureMove(worlds[index],move)&&createsTacticalThreat(worlds[index],next,move);
+        const tactical=depth>=2&&!!next&&!isCaptureMove(worlds[index],move)&&createsTacticalThreat(worlds[index],next,move);
         extended.push(tactical);
-        perWorld.push(next?search(next,depth-1+(tactical?1:0),-Infinity,Infinity,context,1,tactical?0:1):-MATE_SCORE);
+        if(next) searchedWorlds.add(index);
+        const previous=previousLayer.get(moveKey(move))?.perWorld[index];
+        const window=depth>=2&&previous!==undefined&&Math.abs(previous)<MATE_TT_THRESHOLD?80:Infinity;
+        const low=window===Infinity?-Infinity:previous!-window, high=window===Infinity?Infinity:previous!+window;
+        const effectiveDepth=depth-1+(tactical?1:0);
+        let score=next?search(next,effectiveDepth,low,high,context,1,tactical?0:1):-MATE_SCORE;
+        if(next&&!context.timedOut&&(score<=low||score>=high)) score=search(next,effectiveDepth,-Infinity,Infinity,context,1,tactical?0:1);
+        perWorld.push(score);
         if(context.timedOut) break;
       }
       if(context.timedOut) break;
@@ -944,11 +1279,19 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     }
     if(context.timedOut){timedOut=true;break;}
     depthScores.sort((a,b)=>b.priority-a.priority||b.tacticalPriority-a.tacticalPriority);
+    stable=moveKey(finalCandidateScores[0].move)===moveKey(depthScores[0].move)?stable+1:0;
     const order=new Map(depthScores.map(({move},index)=>[moveKey(move),index]));
-    searchable.sort((a,b)=>order.get(moveKey(a.move))!-order.get(moveKey(b.move))!);
-    finalCandidateScores=[...depthScores.map(({move,perWorld,average,evidence})=>({move,perWorld,average,evidence})),...excluded];
+    searchable.sort((a,b)=>(order.get(moveKey(a.move))??Infinity)-(order.get(moveKey(b.move))??Infinity));
+    finalCandidateScores=[...depthScores.map(({move,perWorld,average,evidence})=>({move,perWorld,average,evidence})),
+      ...searchable.filter(candidate=>!order.has(moveKey(candidate.move))).map(candidate=>previousLayer.get(moveKey(candidate.move))??asReport(candidate)),
+      ...excluded];
     completedDepth=depth;
+    previousLayer=new Map(finalCandidateScores.filter(candidate=>candidate.evidence?.searchedDepth).map(candidate=>[moveKey(candidate.move),candidate]));
+    if(depth>=3&&stable>=2&&depthScores.length>1&&depthScores[0].priority-depthScores[1].priority>=300
+      &&Math.max(...depthScores[0].perWorld)-Math.min(...depthScores[0].perWorld)<120
+      &&depthScores[0].evidence!.worstReplyLoss===0) break;
   }
+  const afterSearch=performance.now();
   if(planning&&performance.now()<deadline&&Math.abs(finalCandidateScores[0]?.average??0)<MATE_TT_THRESHOLD) {
     const best=searchable.slice(0,3);
     const planned=best.map(candidate=>{
@@ -962,14 +1305,32 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       const top=finalCandidateScores.slice(0,best.length).map((candidate,index)=>({
         ...candidate,evidence:{...candidate.evidence!,sharedReplyScore:planned[index]},
       }));
-      const rank=(item:AiCandidate)=>robustScore(item.perWorld)*0.55+item.evidence!.sharedReplyScore!*0.45;
+      const rank=(item:AiCandidate)=>{
+        const score=robustScore(item.perWorld);
+        const adjustment=item.evidence!.sharedReplyScore!-score;
+        // A credible shared follow-up can break ties but cannot erase a verified mate.
+        return score+Math.max(-300,Math.min(300,adjustment*0.35));
+      };
       top.sort((a,b)=>rank(b)-rank(a));
       finalCandidateScores=[...top,...finalCandidateScores.slice(best.length)];
     }
   }
   timedOut=performance.now()>=deadline;
   const selected=finalCandidateScores[0];
-  return {elapsedMs:performance.now()-startTime,completedDepth,nodes:telemetry.nodes,ttHits:telemetry.ttHits,ttStores:telemetry.ttStores,quiescenceNodes:telemetry.quiescenceNodes,sampledWorlds:worlds.length,perWorldRootScores:selected?.perWorld??[],finalCandidateScores,selectedMove:selected?.move??null,timedOut,rootCandidates:ordered.length};
+  const source:DecisionSource=selected?.evidence?.forcedMatePlies?'PROVEN_MATE':forcedLegal?'FORCED_LEGAL_MOVE':
+    completedDepth?(attemptedDepth>completedDepth?'PARTIAL_SEARCH':'COMPLETED_SEARCH'):
+    attemptedDepth?'PARTIAL_SEARCH':selected&&(!timedOut||selected.evidence?.screenedWorlds)?'TACTICAL_SHORTCUT':'BUDGET_FALLBACK';
+  const end=performance.now();
+  return {elapsedMs:end-startTime,completedDepth,...telemetry,sampledWorlds:worlds.length,perWorldRootScores:selected?.perWorld??[],
+    finalCandidateScores,selectedMove:selected?.move??null,timedOut,rootCandidates:ordered.length,source,attemptedDepth,mateNodes:mateWork.nodes,
+    termination:source==='PROVEN_MATE'?'exhaustive mate proof':forcedLegal?'only legal move in resolved position':
+      timedOut?'decision deadline':context.timedOut?'main search allotment':!selected?'no ranked intent':
+      stable>=2?'stable leading move':'search or tactical screening complete',
+    screenedCandidates:ordered.filter(candidate=>candidate.evidence.screenedWorlds).length,deeplySearchedWorlds:searchedWorlds.size,
+    distinctWorlds:distinct.size,matePlies:selected?.evidence?.forcedMatePlies,
+    proofScope:selected?.evidence?.forcedMatePlies?'resolved powers and public draw history':undefined,
+    stages:options.diagnostics?{belief:afterBelief-startTime,generation:afterGeneration-afterBelief,screening:afterScreening-afterGeneration,
+      mate:afterMate-afterScreening,search:afterSearch-afterMate,planning:end-afterSearch}:undefined};
 }
 
 export async function chooseAiMove(publicState:PublicState,beliefs:BeliefState):Promise<Move|null> {

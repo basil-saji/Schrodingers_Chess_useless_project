@@ -10,18 +10,21 @@ export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fall
   const facts:string[]=[];
   if(fallback||index<0) {
     facts.push('Rules-engine fallback after the search candidates were unavailable or illegal.');
+    if(report.source==='WORKER_FALLBACK'||report.source==='ERROR_FALLBACK') facts.push(`${report.source}. ${report.termination}.`);
   } else {
     facts.push(index===0?'Top-ranked search move.':`Accepted candidate #${index+1} after earlier candidates failed rules validation.`);
     if(evidence?.forcedMatePlies) facts.push(`Forced win proved in ${evidence.forcedMatePlies} plies in the resolved position.`);
     else if(evidence?.sharedReplyScore!==undefined) facts.push('Scored a shared continuation across sampled positions with the same observed reply.');
     else if(evidence?.searchedDepth) facts.push(`Search completed depth ${evidence.searchedDepth}.`);
+    else if(report.source==='FORCED_LEGAL_MOVE') facts.push('Only legal move in the resolved position.');
+    else if(report.source==='BUDGET_FALLBACK') facts.push('Decision deadline reached before screening completed.');
     else facts.push('Ranked by the immediate safety pass.');
     if(evidence) {
       facts.push(`Legal in ${evidence.coverage}/${report.sampledWorlds} sampled positions.`);
       if(evidence.tacticalExtensions) facts.push('Search extended a fork or a line attack.');
       if(evidence.draws) facts.push(`Immediate draw in ${evidence.draws} sampled positions.`);
       if(evidence.immediateMates) facts.push(`Allows an immediate forced loss in ${evidence.immediateMates} sampled positions.`);
-      else if(!evidence.forcedMatePlies&&!evidence.draws) facts.push(`Worst immediate net exchange loss estimated at ${(evidence.worstReplyLoss/100).toFixed(1)} pawns.`);
+      else if(!evidence.forcedMatePlies&&!evidence.draws&&evidence.screenedWorlds) facts.push(`Worst screened immediate exchange loss estimated at ${(evidence.worstReplyLoss/100).toFixed(1)} pawns.`);
     }
   }
   return {ply,move,reason:facts.join(' ')};

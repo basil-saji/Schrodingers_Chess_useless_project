@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { applyAiIntent, applyMove, chooseAiMoveReport, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, toPublicState, updateBeliefs, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
@@ -102,54 +102,62 @@ export function App() {
     if (next.reason === 'Forfeit') setScreen('over');
   };
   const start = () => { sound.unlock(); sound.play('start'); epochRef.current += 1; terminateWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide); setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
-  const requestAiMove = (publicState:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState) => new Promise<AiSearchReport|null>(resolve => {
+  const requestAiMove = (publicState:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState, started:number) => new Promise<AiSearchReport>(resolve => {
     try {
       workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
     } catch {
-      resolve(null);
+      resolve(workerFallbackReport('ERROR_FALLBACK',performance.now()-started));
       return;
     }
     const worker = workerRef.current;
-    const settle = (report:AiSearchReport|null) => {
+    const settle = (report:AiSearchReport) => {
       window.clearTimeout(timer);
       worker.removeEventListener('message',onMessage);
       worker.removeEventListener('error',onError);
       cancelAiRef.current = null;
-      if (!report) {
+      if (report.source==='WORKER_FALLBACK'||report.source==='ERROR_FALLBACK') {
         worker.terminate();
         workerRef.current = null;
       }
       resolve(report);
     };
     const onMessage = (event:MessageEvent<AiSearchReport>) => settle(event.data);
-    const onError = () => settle(null);
-    const timer = window.setTimeout(onError, 2400);
+    const onError = () => settle(workerFallbackReport('ERROR_FALLBACK',performance.now()-started));
+    const remaining=Math.max(1,AI_SEARCH_TIME_BUDGET_MS-(performance.now()-started));
+    const timer = window.setTimeout(()=>settle(workerFallbackReport('WORKER_FALLBACK',performance.now()-started)),remaining+100);
     cancelAiRef.current = onError;
     worker.addEventListener('message',onMessage);
     worker.addEventListener('error',onError);
-    try { worker.postMessage({publicState,beliefs:currentBeliefs}); }
-    catch { settle(null); }
+    try { worker.postMessage({publicState,beliefs:currentBeliefs,diagnostics:SEARCH_EXPLANATIONS_ENABLED,timeBudgetMs:remaining}); }
+    catch { onError(); }
   });
 
-  const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side) => {
+  const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side,started=performance.now()) => {
     setThinking(true);
     const epoch=epochRef.current;
     const publicState=toPublicState(current,aiSide);
-    const report=await requestAiMove(publicState,currentBeliefs);
-    if (epoch!==epochRef.current) return;
-    const analysis=report??await chooseAiMoveReport(publicState,currentBeliefs,{timeBudgetMs:0});
+    const preparationMs=performance.now()-started;
+    const analysis=await requestAiMove(publicState,currentBeliefs,started);
     if (epoch!==epochRef.current) return;
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move));
     if (accepted) {
       const move=accepted.next.lastMove!;
       const ply=accepted.next.history.length;
       const explanation=SEARCH_EXPLANATIONS_ENABLED?explainAiMove(analysis,move,ply,accepted.fallback):undefined;
-      setTelemetry(items=>[...items,{...analysis,selectedMove:move,ply,explanation}]);
+      const matched=analysis.finalCandidateScores.find(candidate=>moveKey(candidate.move)===moveKey(move));
+      const sameProof=matched?.evidence?.forcedMatePlies;
+      const source=accepted.fallback&&analysis.source!=='WORKER_FALLBACK'&&analysis.source!=='ERROR_FALLBACK'
+        ?'BUDGET_FALLBACK':analysis.source==='PROVEN_MATE'&&!sameProof?'TACTICAL_SHORTCUT':analysis.source;
+      const elapsedMs=performance.now()-started;
+      const stages=analysis.stages&&{...analysis.stages,belief:analysis.stages.belief+preparationMs};
+      setTelemetry(items=>[...items,{...analysis,elapsedMs,stages,selectedMove:move,ply,explanation,source,matePlies:sameProof,
+        proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],
+        termination:accepted.fallback&&source==='BUDGET_FALLBACK'?'no ranked intent passed rules validation':analysis.termination}]);
       finish(accepted.next, other(aiSide));
     }
     setThinking(false);
   };
-  const continueAfterHuman = (next:GameState,previous:GameState) => { if (!beliefs) return; const aiSide=other(playerSide); const revised=updateBeliefs(beliefs,toPublicState(previous,aiSide),toPublicState(next,aiSide)); setBeliefs(revised); finish(next); if (next.status === 'playing') makeAiMove(next,revised,aiSide); };
+  const continueAfterHuman = (next:GameState,previous:GameState) => { if (!beliefs) return; const started=performance.now(); const aiSide=other(playerSide); const revised=updateBeliefs(beliefs,toPublicState(previous,aiSide),toPublicState(next,aiSide)); setBeliefs(revised); finish(next); if (next.status === 'playing') makeAiMove(next,revised,aiSide,started); };
   const choosePromotion = (power:Power) => { if (!game||!promotionMove) return; const next=applyMove(game,{...promotionMove,promotion:power}); if(next)continueAfterHuman(next,game); };
   const clickSquare = (row:number,col:number) => {
     if (!game || !beliefs || game.status === 'over' || thinking || game.turn !== playerSide || promotionMove) return;

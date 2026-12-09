@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
-import { allLegalMoves, applyMove, createGame, inCheck, legalMoves, royal, toPublicState, type GameState, type Move, type Power, type Side } from "./engine.ts";
+import { applyMove, createGame, toPlayerSessionView, toPublicState, type GameState, type Move, type Side } from "../../../src/game/engine.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -19,8 +19,8 @@ function response(body: unknown, status = 200) { return new Response(JSON.string
 function randomToken() { const bytes = new Uint8Array(32); crypto.getRandomValues(bytes); return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join(""); }
 async function hashToken(token: string) { const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)); return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join(""); }
 function makeCode() { const bytes = new Uint8Array(5); crypto.getRandomValues(bytes); return [...bytes].map(byte => alphabet[byte % alphabet.length]).join(""); }
-function publicState(state: GameState) { return { ...toPublicState(state, "white"), pieces: state.pieces.map(({ power: _power, ...piece }) => piece), status: state.status, winner: state.winner, reason: state.reason }; }
-function privateState(state: GameState, side: Side, sessionStatus: "waiting" | "active" | "finished" | "abandoned") { const checked = inCheck(state, state.turn); return { state: toPublicState(state, side), legalMoves: Object.fromEntries(state.pieces.filter(piece => piece.side === side).map(piece => [piece.id, legalMoves(state, piece)])), status: sessionStatus, winner: state.winner, reason: state.reason, inCheck: checked, checkSquare: checked ? royal(state, state.turn)?.square : undefined }; }
+function publicState(state: GameState) { return { ...toPublicState(state), status: state.status, winner: state.winner, reason: state.reason }; }
+function privateState(state: GameState, side: Side, sessionStatus: "waiting" | "active" | "finished" | "abandoned") { return { ...toPlayerSessionView(state, side), status: sessionStatus, winner: state.winner, reason: state.reason }; }
 async function broadcast(gameId: string, event: string, payload: unknown) { await admin.channel(`game:${gameId}`).send({ type: "broadcast", event, payload }); }
 async function findPlayer(gameId: string, token: string) {
   const tokenHash = await hashToken(token);

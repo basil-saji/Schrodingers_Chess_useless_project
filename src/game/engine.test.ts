@@ -10,6 +10,7 @@ import {
   createBeliefs,
   evaluateChampion,
   toPublicState,
+  toPlayerSessionView,
   updateBeliefs,
   royal,
   search,
@@ -135,6 +136,20 @@ describe('single-player threat response', () => {
       (await chooseAiMoveReport(view,beliefs,{random:()=>0.42,timeBudgetMs:0})).finalCandidateScores;
     expect(await rank(original)).toEqual(await rank(alternative));
   });
+
+  it('announces an online check without revealing the opposing royal square or private powers', () => {
+    const game=state([piece('bk','black','king',0,7,'pawn'),piece('br','black','rook',2,5,'bishop'),
+      piece('wk','white','king',5,5,'pawn')],'white');
+    const publicView=JSON.parse(JSON.stringify(toPublicState(game)));
+    expect(publicView.castling).toEqual({});
+    expect(publicView).not.toHaveProperty('ownKingInCheck');
+    expect(publicView.pieces.every((item:Piece)=>!Object.hasOwn(item,'power'))).toBe(true);
+    const enemyView=toPlayerSessionView(game,'black');
+    expect(enemyView.inCheck).toBe(true);
+    expect(enemyView.checkSquare).toBeUndefined();
+    expect(enemyView.legalMoves).toEqual({});
+    expect(toPlayerSessionView(game,'white').checkSquare).toEqual({row:5,col:5});
+  });
 });
 
 describe('advanced search regressions', () => {
@@ -234,6 +249,69 @@ describe('advanced search regressions', () => {
     const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:65,random:seeded(42)});
     expect(report.finalCandidateScores[0]?.evidence?.forcedMatePlies).toBe(1);
     expect(applyMove(game,report.selectedMove!)?.reason).toBe('Checkmate');
+  });
+
+  it('labels a resolved 5, 3, 1 ply mating sequence separately from general search', async () => {
+    let game=state([piece('bk','black','king',3,3),piece('bq','black','queen',6,4),
+      piece('wk','white','king',7,7)],'black');
+    const turns=[
+      {win:5,intent:move('d5','e4'),reply:move('h1','g1')},
+      {win:3,intent:move('e4','f3'),reply:move('g1','h1')},
+      {win:1,intent:move('e2','g2')},
+    ];
+    for(const {win,intent,reply} of turns) {
+      const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:1800,random:seeded(42),diagnostics:true});
+      expect(report.source).toBe('PROVEN_MATE');
+      expect(report.matePlies).toBe(win);
+      expect(report.mateNodes).toBeGreaterThan(0);
+      expect(report.completedDepth).toBe(0);
+      expect(report.nodes).toBe(0);
+      expect(report.stages?.mate).toBeGreaterThanOrEqual(0);
+      expect(report.finalCandidateScores.find(({move})=>moveKey(move)===moveKey(intent))?.evidence?.forcedMatePlies).toBe(win);
+      game=applyMove(game,intent)!;
+      if(reply) game=applyMove(game,reply)!;
+    }
+    expect(game.reason).toBe('Checkmate');
+  });
+
+  it('restores the indexed board and matches incremental summaries to cold recomputation', () => {
+    let game=createGame(seeded(23));
+    for(let iteration=0;iteration<24&&game.status==='playing';iteration++) {
+      const before=structuredClone(game);
+      const expectedMoves=allLegalMoves(before,before.turn).map(moveKey);
+      const moves=allLegalMoves(game,game.turn);
+      expect(moves.map(moveKey)).toEqual(expectedMoves);
+      expect(allLegalMoves(game,game.turn).map(moveKey)).toEqual(expectedMoves);
+      expect(game).toEqual(before);
+      if(!moves.length) break;
+      game=applyMove(game,moves[(iteration*17)%moves.length])!;
+      const cold=structuredClone(game);
+      expect(positionHash(game)).toBe(positionHash(cold));
+      expect(zobristHash(game)).toBe(zobristHash(cold));
+      expect(evaluateChampion(game)).toBeCloseTo(evaluateChampion(cold),8);
+    }
+  });
+
+  it('matches the standard opening move tree when visual identities equal movement powers', () => {
+    const randomized=createGame(seeded(71));
+    const game={...randomized,positionCounts:undefined,pieces:randomized.pieces.map(unit=>({...unit,power:unit.visual}))};
+    function count(position:GameState,depth:number):number {
+      const moves=allLegalMoves(position,position.turn);
+      return depth===1?moves.length:moves.reduce((sum,intent)=>sum+count(applyMove(position,intent)!,depth-1),0);
+    }
+    expect(count(game,1)).toBe(20);
+    expect(count(game,2)).toBe(400);
+    expect(count(game,3)).toBe(8902);
+  });
+
+  it('keeps partial and fallback results explicit at tiny positive budgets', async () => {
+    const game=createGame(seeded(8)), view=toPublicState(game,game.turn);
+    const report=await chooseAiMoveReport(view,createBeliefs(view,game.turn),
+      {timeBudgetMs:2,random:seeded(37),diagnostics:true});
+    expect(report.elapsedMs).toBeLessThan(180);
+    expect(report.source).toBeDefined();
+    expect(report.attemptedDepth).toBeGreaterThanOrEqual(report.completedDepth);
+    if(report.selectedMove) expect(applyMove(game,report.selectedMove)).toBeTruthy();
   });
 
   it('reduces avoidable loss on the fixed safety scenarios and avoids the mating reply', async () => {
@@ -483,7 +561,7 @@ describe('Schrödinger special rules', () => {
       piece('black-royal', 'black', 'king', 0, 7), piece('black-queen', 'black', 'queen', 3, 3),
       piece('white-royal', 'white', 'king', 7, 7), piece('white-rook', 'white', 'rook', 6, 0),
     ], 'black');
-    const context = { deadline: performance.now() + 10000, table: new Map<string, number>(), timedOut: false, aiSide: 'black' as Side, killers: new Map<number, string[]>(), history: new Map<string, number>() };
+    const context = { deadline: performance.now() + 10000, table: new Map(), timedOut: false, aiSide: 'black' as Side, killers: new Map<number, string[]>(), history: new Map<string, number>() };
     const rootScore = search(game, 1, -Infinity, Infinity, context, 0);
     const deeperScore = search(game, 1, -Infinity, Infinity, context, 4);
     expect(rootScore).toBeGreaterThan(500000);

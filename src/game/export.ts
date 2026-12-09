@@ -1,4 +1,5 @@
 import type { AiSearchReport, GameState, Move, Piece, Power, Side, Square } from './engine';
+import { moveKey } from './engine';
 import { SEARCH_EXPLANATIONS_ENABLED, formatSearchExplanations, type SearchExplanation } from '../ai/searchExplanation';
 
 const files = 'ABCDEFGH';
@@ -63,8 +64,23 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
     ...(state.history.length ? state.history.map((move, index) => moveLine(move, index + 1, state, originals)) : ['No moves recorded.']), '',
   ];
   if (options.telemetry?.length) {
-    lines.push('## AI Search Telemetry', '', '`Ply | Depth | Nodes | Q-Nodes | TT Hits | TT Stores | Root Candidates | Selected Move`', '',
-      ...options.telemetry.map(report => `${report.ply} | ${report.completedDepth} | ${report.nodes} | ${report.quiescenceNodes} | ${report.ttHits} | ${report.ttStores} | ${report.rootCandidates} | ${report.selectedMove ? `${name(report.selectedMove.from)} → ${name(report.selectedMove.to)}` : '—'}`), '');
+    lines.push('## AI Search Telemetry', '',
+      '`Ply | Decision | Termination | Depth complete/attempted | Main/Q/Mate nodes | TT hits/stores | Roots generated/screened | Worlds sampled/distinct/searched | Elapsed ms | Selected move`', '',
+      ...options.telemetry.flatMap(report => {
+        const move=report.selectedMove;
+        const scores=report.perWorldRootScores.map(score=>Math.round(score)).join(', ');
+        const ply=`${report.ply} | ${report.source??'—'} | ${report.termination??'—'} | ${report.completedDepth}/${report.attemptedDepth??'—'} | ${report.nodes}/${report.quiescenceNodes}/${report.mateNodes??'—'} | ${report.ttHits}/${report.ttStores} | ${report.rootCandidates}/${report.screenedCandidates??'—'} | ${report.sampledWorlds}/${report.distinctWorlds??'—'}/${report.deeplySearchedWorlds??'—'} | ${Math.round(report.elapsedMs)} | ${move?`${name(move.from)} → ${name(move.to)}${move.promotion?`=${title(move.promotion)}`:''}`:'—'}`;
+        const extra=[];
+        if(report.matePlies) extra.push(`mate in ${report.matePlies} plies (${report.proofScope})`);
+        if(scores) extra.push(`world scores [${scores}]`);
+        if(move) {
+          const evidence=report.finalCandidateScores.find(candidate=>moveKey(candidate.move)===moveKey(move))?.evidence;
+          if(evidence?.screenedWorlds) extra.push(`worst screened exchange loss ${evidence.worstReplyLoss}`);
+          if(report.perWorldRootScores.length>1) extra.push(`score spread ${Math.round(Math.max(...report.perWorldRootScores)-Math.min(...report.perWorldRootScores))}`);
+        }
+        if(report.stages) extra.push(Object.entries(report.stages).map(([stage,ms])=>`${stage} ${ms.toFixed(1)} ms`).join(', '));
+        return extra.length?[ply,`  - ${extra.join(' · ')}`]:[ply];
+      }), '');
   }
   if (SEARCH_EXPLANATIONS_ENABLED&&state.status==='over'&&options.explanations?.length) {
     lines.push(...formatSearchExplanations(options.explanations));
