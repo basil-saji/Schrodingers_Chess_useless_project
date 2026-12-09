@@ -202,7 +202,9 @@ function stats(rows,explanations) {
 const budgets=option('budgets','0,100,450,900,1800').split(',').map(Number);
 const selectedIds=option('cases','all').split(',');
 const mode=option('experiment','replay');
-const output={mode,budgets,ref:option('ref','working'),seed:Number(option('seed',47)),fixtures:[]};
+const rootVariants=option('policies','legacy,expected,posterior,downside,expected-threat,posterior-threat,downside-threat').split(',');
+const seedSet=mode==='held-out'?JSON.parse(readFileSync(new URL('./root-policy-holdout.json',import.meta.url),'utf8')):undefined;
+const output={mode,budgets,ref:option('ref','working'),seed:Number(option('seed',47)),fixtures:[],heldOut:[]};
 const rounds=Number(option('repeats',1));
 const profile=new Session(), hits=new Map();
 const gc=[];
@@ -215,7 +217,89 @@ if(sampleCpu||sampleHeap) profile.connect();
 if(sampleCpu) {await post('Profiler.enable');await post('Profiler.start');}
 if(sampleHeap) await post('HeapProfiler.startSampling',{samplingInterval:32768,includeObjectsCollectedByMajorGC:true,includeObjectsCollectedByMinorGC:true});
 const isSelected=key=>selectedIds.includes('all')||selectedIds.includes(key);
-for(const fixture of entries) {
+const isRootExperiment=mode==='root-policy'||mode==='held-out';
+const experimentOptions=(variant,seed,budget)=>({
+  timeBudgetMs:budget,diagnostics:true,random:seedFor(seed),
+  experimentalRootPolicy:variant==='legacy'?undefined:variant.split('-')[0],threatDirected:variant.endsWith('-threat'),
+});
+
+// The referee uses actual powers only after a decision. Test every legal reply
+// with the option of a legal same-square recapture, charging net material swing.
+function referee(core,before,next,side) {
+  if(!next) return null;
+  if(next.status==='over') return {win:next.winner===side,loss:0,mateExposure:false};
+  const start=core.materialEdge(before,side);
+  let loss=0,mateExposure=false;
+  for(const reply of core.allLegalMoves(next,next.turn)) {
+    const after=core.applyMove(next,reply);
+    if(after.winner===other(side)) {mateExposure=true;continue;}
+    if(!after.lastMove?.capturedPieceId&& !after.lastMove?.promotion) continue;
+    let best=core.materialEdge(after,side);
+    if(after.status==='playing') for(const intent of core.allLegalMoves(after,side)) {
+      if(label(intent.to)!==label(reply.to)) continue;
+      const recapture=core.applyMove(after,intent);
+      if(recapture.winner===side) {best=Infinity;break;}
+      best=Math.max(best,core.materialEdge(recapture,side));
+    }
+    loss=Math.max(loss,start-best);
+  }
+  return {win:false,loss,mateExposure};
+}
+function refereeContext(core,before,side) {
+  const candidates=core.allLegalMoves(before,side).map(move=>referee(core,before,core.applyMove(before,move),side));
+  return {mateAvailable:candidates.some(item=>item.win),safeAvailable:candidates.some(item=>!item.mateExposure&&item.loss<300)};
+}
+function rootDecision(core,item,side,applied,report,startCpu,startHeap,wall) {
+  const cpu=process.cpuUsage(startCpu);
+  const heapDelta=process.memoryUsage().heapUsed-startHeap;
+  const accepted=applied?.next;
+  return {selected:moveLabel(accepted?.lastMove),fallback:applied?.fallback??true,
+    cpu:(cpu.user+cpu.system)/1000,heapDelta,wall,main:report.nodes,q:report.quiescenceNodes,mate:report.mateNodes,
+    depth:report.completedDepth,layers:report.diagnostics?.layers,worlds:[report.sampledWorlds,report.distinctWorlds,report.deeplySearchedWorlds],
+    source:report.source,root:scoreCandidate(report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===moveLabel(accepted?.lastMove))),
+    referee:referee(core,item.before,accepted,side)};
+}
+
+if(seedSet) {
+  const frozen=await engine(seedSet.generatorCommit);
+  for(const [seed,plies] of seedSet.positions) {
+    const random=seedFor(seed);
+    let before=frozen.createGame(random);
+    const beliefs={white:frozen.createBeliefs(frozen.toPublicState(before,'white'),'white'),
+      black:frozen.createBeliefs(frozen.toPublicState(before,'black'),'black')};
+    for(let ply=0;ply<plies&&before.status==='playing';ply++) {
+      const legal=frozen.allLegalMoves(before,before.turn);
+      if(!legal.length) break;
+      const next=frozen.applyMove(before,legal[Math.floor(random()*legal.length)]);
+      const observer=other(before.turn);
+      beliefs[observer]=frozen.updateBeliefs(beliefs[observer],frozen.toPublicState(before,observer),frozen.toPublicState(next,observer));
+      before=next;
+    }
+    const side=before.turn;
+    if(before.status==='over') {output.heldOut.push({seed,plies,skipped:before.reason});continue;}
+    const item={before,view:frozen.toPublicState(before,side),beliefs:beliefs[side]};
+    if(item.view.pieces.some(piece=>piece.side!==side&&piece.power!==undefined)) throw Error('Hidden held-out power in request');
+    const context=refereeContext(frozen,before,side);
+    const feasible=Object.fromEntries(item.view.pieces.filter(piece=>piece.side!==side)
+      .map(piece=>[label(piece.initialSquare),item.beliefs[piece.id]]));
+    const samples=current.sampledWorlds(item.view,item.beliefs,3,seedFor(output.seed+seed)).map(world=>
+      Object.fromEntries(world.pieces.filter(piece=>piece.side!==side).map(piece=>[label(piece.initialSquare),piece.power])));
+    const runs=[];
+    const configs=budgets.flatMap(budget=>rootVariants.map(variant=>({budget,variant})));
+    // Rotate order by seed to spread warm-up and timer noise across variants.
+    const rotation=seed%configs.length;
+    for(const {budget,variant} of [...configs.slice(rotation),...configs.slice(0,rotation)]) {
+      const options=experimentOptions(variant,output.seed+seed,budget);
+      const begin=performance.now(), cpu=process.cpuUsage(), heap=process.memoryUsage().heapUsed;
+      const report=await current.chooseAiMoveReport(item.view,item.beliefs,options);
+      const wall=performance.now()-begin;
+      const applied=frozen.applyAiIntent(before,item.view,report.finalCandidateScores.map(candidate=>candidate.move));
+      runs.push({budget,variant,...rootDecision(frozen,item,side,applied,report,cpu,heap,wall)});
+    }
+    output.heldOut.push({seed,plies,side,pieces:before.pieces.length,feasible,samples,...context,runs});
+  }
+}
+for(const fixture of seedSet?[]:entries) {
   const resolved=await latest;
   const {snapshots,game}=reconstruct(fixture,current);
   const row={id:fixture.id,summary:stats(fixture.rows,fixture.explanations),replay:{plies:game.history.length,reason:game.reason,
@@ -270,6 +354,7 @@ for(const fixture of entries) {
           promotion:[resolved.promotionUrgency(item.after,fixture.observer),resolved.promotionUrgency(item.after,other(fixture.observer))],
           kingNet:[resolved.mopUpBonus(item.after,fixture.observer),resolved.mopUpBonus(item.after,other(fixture.observer))]}},
         item.after,resolved,fixture.observer),runs:[]};
+    if(mode==='root-policy') detail.refereeContext=refereeContext(resolved,item.before,fixture.observer);
     const stored=Array.from({length:12},(_,index)=>pressure(resolved,item,fixture.observer,3,output.seed+index));
     detail.coverage={three:stored.map(result=>({legal:result.legal,distinct:result.distinct,worst:result.worst})),
       threeRepresentative:stored[0],broad:pressure(resolved,item,fixture.observer,12,output.seed,performance.now()+35),
@@ -290,13 +375,14 @@ for(const fixture of entries) {
         immediateWin:after.winner===fixture.observer,terminal:after.reason};
     }).sort((a,b)=>Number(b.immediateWin)-Number(a.immediateWin)||a.hypotheticalLoss-b.hypotheticalLoss).slice(0,6);
     if(mode!=='screening') {
-      const variants=mode==='ablation'?['default','no-pvs','no-aspiration','no-tt','no-order','no-extensions','copy-transcript',
+      const variants=mode==='root-policy'?rootVariants:mode==='ablation'?['default','no-pvs','no-aspiration','no-tt','no-order','no-extensions','copy-transcript',
         'no-grace','no-quiet-checks','full-eval','full-root','no-planning']:mode==='mate-scale'?['default','bounded-mate']:['default'];
-      for(const variant of variants) {
-        const core=variant==='default'?current:await engine(option('ref','working'),variant);
+      const rotation=mode==='root-policy'?item.ply%variants.length:0;
+      for(const variant of [...variants.slice(rotation),...variants.slice(0,rotation)]) {
+        const core=isRootExperiment||variant==='default'?current:await engine(option('ref','working'),variant);
         for(const budget of budgets) for(let repeat=0;repeat<rounds;repeat++) {
           const begin=performance.now(), cpu=process.cpuUsage(), heap=process.memoryUsage().heapUsed;
-          const report=await core.chooseAiMoveReport(item.view,item.beliefs,{timeBudgetMs:budget,diagnostics:true,
+          const report=await core.chooseAiMoveReport(item.view,item.beliefs,mode==='root-policy'?experimentOptions(variant,output.seed+repeat,budget):{timeBudgetMs:budget,diagnostics:true,
             random:seedFor(output.seed+repeat),graceMs:variant==='no-grace'?0:undefined,
             quietChecks:variant==='no-quiet-checks'?false:undefined,fullLeafEvaluation:variant==='full-eval'?true:undefined,
             rootSelection:variant==='full-root'?'full':undefined,planning:variant==='no-planning'?false:undefined});
@@ -307,6 +393,13 @@ for(const fixture of entries) {
               return {reason:child?.reason??null,enemyRoyal:label(resolved.royal(world,other(fixture.observer)).square)};
             }):undefined;
           const applied=resolved.applyAiIntent(item.before,item.view,report.finalCandidateScores.map(candidate=>candidate.move));
+          if(mode==='root-policy') {
+            const original=report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===played);
+            detail.runs.push({variant,budget,repeat,...rootDecision(resolved,item,fixture.observer,applied,report,cpu,heap,report.elapsedMs),
+              originalRank:original?report.finalCandidateScores.indexOf(original)+1:null,original:scoreCandidate(original),
+              leaders:report.finalCandidateScores.slice(0,4).map(scoreCandidate)});
+            continue;
+          }
           const chosen=report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===played);
           detail.runs.push({variant,budget,repeat,wall:performance.now()-begin,cpu:(used.user+used.system)/1000,
             heapDelta:process.memoryUsage().heapUsed-heap,elapsed:report.elapsedMs,depth:report.completedDepth,attempted:report.attemptedDepth,

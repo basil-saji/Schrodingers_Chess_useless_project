@@ -27,6 +27,7 @@ const settings = isMainThread ? {
   reference:process.argv.includes('--reference'), tacticalOnly:process.argv.includes('--tactics-only'),
   resume:flag('resume',null),
   quality:process.argv.includes('--quality'), chosenTactics:process.argv.includes('--tactics')||process.argv.includes('--tactics-only'),
+  rootPolicy:flag('root-policy',null),directed:process.argv.includes('--threat-directed'),
 } : workerData.settings;
 const load = source => import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
@@ -56,6 +57,8 @@ const options=(budget,random,posterior,advanced)=>({
   quietChecks:advanced&&settings.ablation.has('quiescence')?false:undefined,
   fullLeafEvaluation:advanced&&settings.ablation.has('evaluation')?true:undefined,
   graceMs:advanced&&settings.ablation.has('grace')?0:undefined,
+  experimentalRootPolicy:advanced?settings.rootPolicy??undefined:undefined,
+  threatDirected:advanced&&settings.directed,
 });
 function describe(scores) {
   if(!scores.length) return null;
@@ -197,7 +200,8 @@ if(!isMainThread) {
   for(const task of workerData.tasks) parentPort.postMessage(await play(task));
 } else for(const ref of settings.refs) for(const budget of settings.budgets) {
   const checkpoint=(game)=>JSON.stringify([engineId,references[game.ref],game.budget,game.seed,game.advancedSide,
-    settings.plies,settings.reference,settings.quality,[...settings.ablation].sort(),settings.jobs,settings.memoryCapped?settings.memoryMb:null]);
+    settings.plies,settings.reference,settings.quality,[...settings.ablation].sort(),settings.jobs,
+    settings.memoryCapped?settings.memoryMb:null,settings.rootPolicy,settings.directed]);
   const saved=new Map(settings.resume&&existsSync(settings.resume)?readFileSync(settings.resume,'utf8').trim().split(/\r?\n/)
     .filter(Boolean).map(line=>{const row=JSON.parse(line);return [row.key,row.game];}):[]);
   const games=[];
@@ -227,5 +231,6 @@ if(!isMainThread) {
   }
   const result=summarize(games);
   if(settings.chosenTactics) result.tactics=await tactics(ref,budget);
-  console.log(JSON.stringify({ref,baselineCommit:references[ref],budget,workers:settings.jobs,ablation:[...settings.ablation],...result}));
+  console.log(JSON.stringify({ref,baselineCommit:references[ref],budget,workers:settings.jobs,ablation:[...settings.ablation],
+    rootPolicy:settings.rootPolicy,threatDirected:settings.directed,...result}));
 }

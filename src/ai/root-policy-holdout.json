@@ -1,0 +1,10 @@
+{
+  "generatorCommit": "7255abf",
+  "selection": "Fixed before the policy experiments. Seeded legal-move replay at prespecified depths with no filtering by policy outcome.",
+  "positions": [
+    [3013, 6], [7829, 11], [9007, 14], [14407, 19],
+    [16553, 24], [19181, 27], [21341, 32], [30211, 37],
+    [33931, 40], [44071, 45], [56101, 50], [77141, 57]
+  ],
+  "pairedGameSeeds": [509, 617, 1009, 2081]
+}

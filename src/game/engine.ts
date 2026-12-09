@@ -1066,6 +1066,52 @@ function robustScore(scores:number[]):number {
   return average*0.72+Math.min(...scores)*0.28;
 }
 
+export type ExperimentalRootPolicy='expected'|'posterior'|'downside';
+type RootOutcome={kind:'position';centipawns:number}|{kind:'win'|'loss'|'draw'};
+type RootForecast={
+  observations:number; wins:number; losses:number; draws:number; positionalMean:number|null;
+  expectedPoints:number; uncertainty:number; priority:number;
+};
+
+function rootOutcome(score:number, immediate?:{over:boolean;winner?:Side},side?:Side):RootOutcome {
+  if(immediate?.over) return {kind:immediate.winner?(immediate.winner===side?'win':'loss'):'draw'};
+  if(score>=MATE_TT_THRESHOLD) return {kind:'win'};
+  if(score<=-MATE_TT_THRESHOLD) return {kind:'loss'};
+  return {kind:'position',centipawns:score};
+}
+
+// A monotonic open-position utility with queen material as its scale. It is a
+// preference model for this experiment, not a calibrated probability of winning.
+const positionalUtility=(centipawns:number)=>0.5+Math.atan(centipawns/value.queen)/Math.PI;
+
+/** Compare observed outcomes in match-point units. Exact proofs are handled by the caller. */
+export function forecastRoot(outcomes:readonly RootOutcome[],policy:ExperimentalRootPolicy,
+  unresolved:boolean, fallbackCentipawns=0):RootForecast {
+  let wins=0,losses=0,draws=0,positions=0,totalPosition=0,sum=0,squares=0;
+  for(const outcome of outcomes) {
+    let utility=0.5;
+    if(outcome.kind==='win') {wins++;utility=1;}
+    else if(outcome.kind==='loss') {losses++;utility=0;}
+    else if(outcome.kind==='draw') draws++;
+    else if(outcome.kind==='position') {positions++;totalPosition+=outcome.centipawns;utility=positionalUtility(outcome.centipawns);}
+    sum+=utility;
+    squares+=utility*utility;
+  }
+  const observations=outcomes.length;
+  const positionalMean=positions?totalPosition/positions:null;
+  const counterfactual=positionalUtility(positionalMean??fallbackCentipawns);
+  // Treat a conditional terminal claim as evidence, with one counterfactual
+  // continuation observation per side until the assignment is resolved.
+  const prior=unresolved&&policy!=='expected'?2:0;
+  const weight=observations+prior;
+  const expectedPoints=weight?(sum+prior*counterfactual)/weight:counterfactual;
+  const dispersion=weight?Math.max(0,(squares+prior*counterfactual*counterfactual)/weight-expectedPoints*expectedPoints):0;
+  // This measures disagreement, not a coverage guarantee. Worlds can be correlated.
+  const uncertainty=Math.sqrt(dispersion/Math.max(1,observations));
+  const priority=expectedPoints-(unresolved&&policy==='downside'?uncertainty:0);
+  return {observations,wins,losses,draws,positionalMean,expectedPoints,uncertainty,priority};
+}
+
 function forcedWin(state:GameState,side:Side,remaining:number,deadline:number,work:{nodes:number}):boolean {
   work.nodes++;
   if(state.status==='over') return state.winner===side;
@@ -1113,7 +1159,7 @@ function apparentValue(state:GameState,piece:Piece):number {
 }
 
 /** The reply is public. Our continuation must be the same in worlds with that reply. */
-function planSharedReply(positions:GameState[],side:Side,deadline:number):number|undefined {
+function planSharedReply(positions:GameState[],side:Side,deadline:number,aggregate=robustScore):number|undefined {
   const branches=new Map<string,Array<{world:number;state:GameState;order:number}>>();
   const considered=new Set<string>();
   const apparent=new Map(positions[0].pieces.filter(piece=>piece.side===side).map(piece=>[piece.id,apparentValue(positions[0],piece)]));
@@ -1153,7 +1199,7 @@ function planSharedReply(positions:GameState[],side:Side,deadline:number):number
         return terminalScore(position,side,3,rootDrawValue(first,side))
           ??evaluateChampion(position,side)-immediateReplyLoss(position);
       });
-      const score=robustScore(scores);
+      const score=aggregate(scores);
       if(score>best) { best=score; bestScores=scores; }
       if(++tried>=5) break;
     }
@@ -1162,15 +1208,60 @@ function planSharedReply(positions:GameState[],side:Side,deadline:number):number
       worst[world]=Math.min(worst[world],score);
     });
   }
-  if(worst.every(Number.isFinite)) return robustScore(worst);
+  if(worst.every(Number.isFinite)) return aggregate(worst);
 }
 
 type RootEvidence = {
   coverage:number; immediateMates:number; worstReplyLoss:number; draws:number;
   searchedDepth?:number; tacticalExtensions?:number; forcedMatePlies?:number; sharedReplyScore?:number; screenedWorlds?:number;
+  forecast?:RootForecast; policyRank?:number; directedRisk?:{probes:number;worstLoss:number;adjustment:number};
 };
 export type WorldEvidence = {status:'evaluated';score:number}|{status:'illegal'|'not-generated'|'not-screened'};
 export type AiCandidate = {move:Move;perWorld:number[];average:number|null;worldEvidence?:WorldEvidence[];evidence?:RootEvidence};
+
+function applyDirectedRisk(view:PublicState,beliefs:BeliefState,leaders:AiCandidate[],ranked:AiCandidate[],
+  deadline:number,random?:RandomSource):AiCandidate[] {
+  if(!leaders.length) return ranked;
+  const board=worldFromPublic(view);
+  const work=leaders.map(candidate=>{
+    const mover=at(board,candidate.move.from)!;
+    const after=simulate(board,mover,candidate.move.to,candidate.move.promotion);
+    const attackers=after.pieces.filter(piece=>piece.side!==beliefs.observer).flatMap(piece=>{
+      const available=beliefs[piece.id];
+      return (Array.isArray(available)?available:allPowers).filter(power=>attacksFrom(after,{...piece,power},candidate.move.to))
+        .map(power=>({id:piece.id,power}));
+    }).sort((a,b)=>value[a.power]-value[b.power]);
+    return {candidate,attackers,probes:0,worstLoss:0};
+  });
+  // Directed boards are stress cases only. Their frequencies are not posterior probabilities.
+  for(let index=0;index<2;index++) for(const entry of work) {
+    if(performance.now()>=deadline) break;
+    const attack=entry.attackers[index];
+    if(!attack) continue;
+    const [world]=sampledWorlds(view,{...beliefs,[attack.id]:[attack.power]},1,random,deadline);
+    const positioned=world&&applyMove(world,entry.candidate.move);
+    if(!positioned) continue;
+    const progress={completed:true};
+    const loss=positioned.status==='over'?0:immediateReplyLoss(positioned,false,deadline,progress);
+    if(!progress.completed) continue;
+    entry.probes++;
+    entry.worstLoss=Math.max(entry.worstLoss,loss);
+  }
+  if(!work.some(entry=>entry.probes)) return ranked;
+  const reconsidered=work.map(({candidate,probes,worstLoss},index)=>{
+    const evidence=candidate.evidence!, forecast=evidence.forecast!;
+    const base=forecast.positionalMean??0, known=evidence.worstReplyLoss;
+    // Contaminate at most one observation with the additional feasible downside.
+    // A previously screened loss is already represented by the ordinary forecast.
+    const adjustment=(positionalUtility(base-known)-positionalUtility(base-Math.max(known,worstLoss)))/(forecast.observations+1);
+    const score=evidence.policyRank??forecast.priority*1000;
+    return {candidate:{...candidate,evidence:{...evidence,directedRisk:{probes,worstLoss,adjustment}}},
+      priority:score-adjustment*1000,index};
+  });
+  reconsidered.sort((a,b)=>b.priority-a.priority||a.index-b.index);
+  return [...reconsidered.map(item=>item.candidate),...ranked.slice(leaders.length)];
+}
+
 export type DecisionSource='PROVEN_MATE'|'FORCED_LEGAL_MOVE'|'COMPLETED_SEARCH'|'PARTIAL_SEARCH'|'TACTICAL_SHORTCUT'|'BUDGET_FALLBACK'|'WORKER_FALLBACK'|'ERROR_FALLBACK';
 export type AiSearchReport = {
   elapsedMs:number; completedDepth:number; nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number;
@@ -1192,7 +1283,8 @@ export type AiDecisionDiagnostics = {
   excludedRoots?:{incomplete:number;legalityCoverage:number;mateRisk:number};
   layers?:Array<{depth:number;allocated:number;completed:number}>;
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean };
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean;
+  experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean };
 
 function basePositionScore(state:GameState,side:Side):number {
   const summary=positionSummary(state), phase=gamePhase(state);
@@ -1218,6 +1310,23 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   if(deadlineEnabled&&afterBelief>=deadline) interrupted.add('belief');
   const assignments=worlds.map(world=>world.pieces.map(piece=>piece.power).join('/'));
   const distinct=new Set(assignments);
+  const resolved=publicState.pieces.filter(piece=>piece.side!==aiSide)
+    .every(piece=>{
+      const candidates=beliefs[piece.id];
+      return piece.power||Array.isArray(candidates)&&candidates.length===1;
+    })
+    ||publicState.pieces.filter(piece=>piece.side!==aiSide).length===1;
+  const policy=options.experimentalRootPolicy;
+  const aggregate=policy?(scores:number[])=>forecastRoot(scores.map(score=>rootOutcome(score)),policy,!resolved).priority*1000:robustScore;
+  const forecast=(evidence:WorldEvidence[],positions:Array<GameState|null|undefined>)=>{
+    if(!policy) return;
+    const outcomes=evidence.flatMap((item,index)=>{
+      const position=positions[index];
+      return item.status==='evaluated'&&position&&assignments.indexOf(assignments[index])===index?
+        [rootOutcome(item.score,{over:position.status==='over',winner:position.winner},aiSide)]:[];
+    });
+    return outcomes.length?forecastRoot(outcomes,policy,!resolved):undefined;
+  };
   const candidates=new Map<string,{move:Move; positions:Array<GameState|null|undefined>}>();
   const worldGenerated=worlds.map(()=>false);
   let generatedComplete=true;
@@ -1246,6 +1355,14 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   // Screen the most promising legal intents first. This ordering is a work queue,
   // separate from the reported tactical score for each sampled position.
   const screeningQueue=[...candidates.values()].map(candidate=>{
+    if(policy) {
+      const outcomes=candidate.positions.flatMap((position,index)=>{
+        if(!position||assignments.indexOf(assignments[index])!==index) return [];
+        const score=basePositionScore(position,aiSide)-basePositionScore(worlds[index],aiSide);
+        return [rootOutcome(score,{over:position.status==='over',winner:position.winner},aiSide)];
+      });
+      return {candidate,priority:outcomes.length?forecastRoot(outcomes,policy,!resolved).priority*1000:-Infinity};
+    }
     const estimates=candidate.positions.flatMap((position,index)=>{
       if(!position) return [];
       return [terminalScore(position,aiSide,1,rootDrawValue(worlds[index],aiSide))
@@ -1287,23 +1404,21 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       worldEvidence.push(assess());
     }
     const perWorld=worldEvidence.flatMap(item=>item.status==='evaluated'?[item.score]:[]);
-    const average=perWorld.length?perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length:null;
-    const priority=perWorld.length?robustScore(perWorld):0;
+    evidence.forecast=forecast(worldEvidence,positions);
+    const average=policy?evidence.forecast?.positionalMean??null:
+      perWorld.length?perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length:null;
+    const priority=evidence.forecast?evidence.forecast.priority*1000:perWorld.length?robustScore(perWorld):0;
+    if(evidence.forecast) evidence.policyRank=priority;
     const complete=worldEvidence.every(item=>item.status==='evaluated'||item.status==='illegal');
     return {move,positions,worldEvidence,perWorld,average,priority,evidence,complete,coverage:evidence.coverage,immediateMates:evidence.immediateMates};
-  }).sort((a,b)=>Number(b.complete)-Number(a.complete)||a.immediateMates-b.immediateMates||b.coverage-a.coverage
+  }).sort((a,b)=>Number(b.complete)-Number(a.complete)||(policy?0:a.immediateMates-b.immediateMates)||b.coverage-a.coverage
     ||b.evidence.screenedWorlds!-a.evidence.screenedWorlds!||b.priority-a.priority);
   const afterScreening=performance.now(), mateWork={nodes:0};
   if(ordered.some(candidate=>candidate.worldEvidence.some(item=>item.status==='not-screened'))) interrupted.add('screening');
   const first=ordered[0];
-  const isSearchable=(candidate:typeof first)=>candidate.complete===first?.complete&&candidate.coverage===first?.coverage&&candidate.immediateMates===first?.immediateMates;
+  const isSearchable=(candidate:typeof first)=>candidate.complete===first?.complete&&candidate.coverage===first?.coverage&&
+    (policy!==undefined||candidate.immediateMates===first?.immediateMates);
   const searchable=ordered.filter(isSearchable);
-  const resolved=publicState.pieces.filter(piece=>piece.side!==aiSide)
-    .every(piece=>{
-      const candidates=beliefs[piece.id];
-      return piece.power||Array.isArray(candidates)&&candidates.length===1;
-    })
-    ||publicState.pieces.filter(piece=>piece.side!==aiSide).length===1;
   const mateDeadline=Math.min(deadline,performance.now()+budget*0.14);
   if(resolved&&distinct.size===1&&worlds[0].pieces.length<=5&&materialEdge(worlds[0],aiSide)>=300) {
     for(const plies of [1,3,5]) {
@@ -1312,7 +1427,9 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
         const next=candidate.positions[0];
         if(next&&forcedWin(next,aiSide,plies-1,mateDeadline,mateWork)) {
           candidate.evidence.forcedMatePlies=plies;
-          candidate.average=MATE_SCORE-plies;
+          candidate.evidence.forecast=undefined;
+          candidate.evidence.policyRank=undefined;
+          candidate.average=policy?null:MATE_SCORE-plies;
           candidate.priority=MATE_SCORE-plies;
           candidate.perWorld=candidate.perWorld.map(()=>MATE_SCORE-plies);
           candidate.worldEvidence=candidate.worldEvidence.map(item=>item.status==='evaluated'?{status:'evaluated',score:MATE_SCORE-plies}:item);
@@ -1338,13 +1455,15 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   }:undefined;
   if(diagnostics&&first) for(const candidate of ordered) {
     if(isSearchable(candidate)) continue;
-    const reason=candidate.complete!==first.complete?'incomplete':candidate.immediateMates!==first.immediateMates?'mateRisk':'legalityCoverage';
+    const reason=candidate.complete!==first.complete?'incomplete':!policy&&candidate.immediateMates!==first.immediateMates?'mateRisk':'legalityCoverage';
     diagnostics.excludedRoots![reason]++;
   }
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
+  const directed=!!policy&&options.threatDirected===true&&!resolved&&searchable.length>1;
+  const planningDeadline=deadline-(directed?Math.min(18,budget*0.12):0);
   const screenAgreement=searchable[0]?.perWorld.length?Math.max(...searchable[0].perWorld)-Math.min(...searchable[0].perWorld):0;
-  const searchDeadline=planning?deadline-budget*(screenAgreement>300?0.22:0.12):deadline;
+  const searchDeadline=planning?Math.min(planningDeadline,deadline-budget*(screenAgreement>300?0.22:0.12)):planningDeadline;
   const context:SearchContext={deadline:searchDeadline,table,timedOut:false,aiSide,killers:new Map(),history:new Map(),telemetry,
     quietChecks:options.quietChecks,fullLeafEvaluation:options.fullLeafEvaluation};
   const forcedLegal=generatedComplete&&resolved&&distinct.size===1&&ordered.length===1;
@@ -1415,11 +1534,14 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       if(context.timedOut) break;
       const perWorld=worldEvidence.flatMap(item=>item.status==='evaluated'?[item.score]:[]);
       if(!perWorld.length) continue;
-      const average=perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length;
+      const compiled=forecast(worldEvidence,positions);
+      const average=policy?compiled?.positionalMean??null:perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length;
       const reverse=lastOwnMove&&same(move.from,lastOwnMove.to)&&same(move.to,lastOwnMove.from)&&!isCaptureMove(worlds[0],move);
       const kingHunt=worlds[0].pieces.length<=6&&materialEdge(worlds[0],aiSide)>=400;
-      const rankScore=robustScore(perWorld)-(reverse&&(kingHunt||Math.abs(average)<MATE_TT_THRESHOLD)?75:0);
-      depthScores.push({move,perWorld,average,worldEvidence,evidence:{...evidence,searchedDepth:depth,
+      const reversal=reverse&&(kingHunt||(average!==null&&Math.abs(average)<MATE_TT_THRESHOLD));
+      const rankScore=(compiled?compiled.priority*1000:robustScore(perWorld))-
+        (reversal?(policy?(positionalUtility(75)-0.5)*1000:75):0);
+      depthScores.push({move,perWorld,average,worldEvidence,evidence:{...evidence,forecast:compiled,policyRank:compiled?rankScore:undefined,searchedDepth:depth,
         tacticalExtensions:extended.filter(Boolean).length},priority:rankScore,tacticalPriority:priority});
     }
     diagnostics?.layers?.push({depth,allocated:shortlisted.length,completed:depthScores.length});
@@ -1446,28 +1568,37 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       &&depthScores[0].evidence!.worstReplyLoss===0) break;
   }
   const afterSearch=performance.now();
-  if(planning&&performance.now()<deadline&&Math.abs(finalCandidateScores[0]?.average??0)<MATE_TT_THRESHOLD) {
+  if(planning&&performance.now()<planningDeadline&&!finalCandidateScores[0]?.evidence?.forcedMatePlies&&
+    Math.abs(finalCandidateScores[0]?.average??0)<MATE_TT_THRESHOLD) {
     const best=searchable.slice(0,3);
     const planned=best.map(candidate=>{
       const positions=new Map<string,GameState>();
       candidate.positions.forEach((position,index)=>{
         if(position) positions.set(assignments[index],position);
       });
-      return positions.size===distinct.size?planSharedReply([...positions.values()],aiSide,deadline):undefined;
+      return positions.size===distinct.size?planSharedReply([...positions.values()],aiSide,planningDeadline,aggregate):undefined;
     });
     if(planned.length>1&&planned.every(score=>score!==undefined)) {
       const top=finalCandidateScores.slice(0,best.length).map((candidate,index)=>({
         ...candidate,evidence:{...candidate.evidence!,sharedReplyScore:planned[index]},
       }));
       const rank=(item:AiCandidate)=>{
-        const score=robustScore(item.perWorld);
+        const score=item.evidence?.policyRank??robustScore(item.perWorld);
         const adjustment=item.evidence!.sharedReplyScore!-score;
         // A credible shared follow-up can break ties but cannot erase a verified mate.
         return score+Math.max(-300,Math.min(300,adjustment*0.35));
       };
       top.sort((a,b)=>rank(b)-rank(a));
+      if(policy) for(const item of top) item.evidence.policyRank=rank(item);
       finalCandidateScores=[...top,...finalCandidateScores.slice(best.length)];
-    } else if(performance.now()>=deadline) interrupted.add('planning');
+    } else if(performance.now()>=planningDeadline) interrupted.add('planning');
+  }
+  if(directed&&performance.now()<deadline&&!finalCandidateScores[0]?.evidence?.forcedMatePlies) {
+    const leaders=finalCandidateScores.slice(0,Math.min(5,searchable.length));
+    const firstExcluded=leaders.findIndex(candidate=>
+      !candidate.evidence?.forecast||candidate.evidence.searchedDepth!==finalCandidateScores[0].evidence?.searchedDepth);
+    if(firstExcluded>=0) leaders.length=firstExcluded;
+    finalCandidateScores=applyDirectedRisk(publicState,beliefs,leaders,finalCandidateScores,deadline,options.random);
   }
   timedOut=interrupted.size>0;
   const selected=finalCandidateScores[0];

@@ -17,6 +17,7 @@ import {
   sampledWorlds,
   moveKey,
   positionHash,
+  forecastRoot,
   zobristHash,
   type CastlingRights,
   type GameState,
@@ -122,7 +123,7 @@ describe('single-player threat response', () => {
     expect(toPublicState(game, 'black')).not.toHaveProperty('halfMoveClock');
   });
 
-  it('produces the same worker input and rankings after an unobserved human royal swap', async () => {
+  it.each([undefined,'downside'] as const)('keeps a hidden royal swap out of worker rankings with policy %s', async experimentalRootPolicy => {
     const game=state([
       piece('bk','black','king',0,0,'bishop'), piece('br','black','rook',1,1,'pawn'),
       piece('w1','white','king',7,7,'pawn'), piece('w2','white','rook',6,5,'king'),
@@ -133,7 +134,7 @@ describe('single-player threat response', () => {
     const original=input(game), alternative=input(swapped);
     expect(original).toEqual(alternative);
     const rank=async ({view,beliefs}:typeof original)=>
-      (await chooseAiMoveReport(view,beliefs,{random:()=>0.42,timeBudgetMs:0})).finalCandidateScores;
+      (await chooseAiMoveReport(view,beliefs,{random:()=>0.42,timeBudgetMs:0,experimentalRootPolicy,threatDirected:true})).finalCandidateScores;
     expect(await rank(original)).toEqual(await rank(alternative));
   });
 
@@ -251,7 +252,7 @@ describe('advanced search regressions', () => {
     expect(applyMove(game,report.selectedMove!)?.reason).toBe('Checkmate');
   });
 
-  it('labels a resolved 5, 3, 1 ply mating sequence separately from general search', async () => {
+  it.each([undefined,'downside'] as const)('labels a resolved 5, 3, 1 ply mating sequence with policy %s', async experimentalRootPolicy => {
     let game=state([piece('bk','black','king',3,3),piece('bq','black','queen',6,4),
       piece('wk','white','king',7,7)],'black');
     const turns=[
@@ -260,18 +261,30 @@ describe('advanced search regressions', () => {
       {win:1,intent:move('e2','g2')},
     ];
     for(const {win,intent,reply} of turns) {
-      const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:1800,random:seeded(42),diagnostics:true});
+      const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),
+        {timeBudgetMs:1800,random:seeded(42),diagnostics:true,experimentalRootPolicy,threatDirected:true});
       expect(report.source).toBe('PROVEN_MATE');
       expect(report.matePlies).toBe(win);
       expect(report.mateNodes).toBeGreaterThan(0);
       expect(report.completedDepth).toBe(0);
       expect(report.nodes).toBe(0);
+      expect(report.finalCandidateScores[0].evidence?.forecast).toBeUndefined();
       expect(report.stages?.mate).toBeGreaterThanOrEqual(0);
       expect(report.finalCandidateScores.find(({move})=>moveKey(move)===moveKey(intent))?.evidence?.forcedMatePlies).toBe(win);
       game=applyMove(game,intent)!;
       if(reply) game=applyMove(game,reply)!;
     }
     expect(game.reason).toBe('Checkmate');
+  });
+
+  it('keeps conditional wins, defeats and draws out of the positional mean', () => {
+    const outcomes=[{kind:'win'},{kind:'loss'},{kind:'draw'},{kind:'position',centipawns:0}] as const;
+    const expected=forecastRoot(outcomes,'expected',true);
+    expect(expected).toMatchObject({observations:4,wins:1,losses:1,draws:1,positionalMean:0,expectedPoints:0.5,priority:0.5});
+    expect(forecastRoot(outcomes,'downside',true).priority).toBeLessThan(expected.priority);
+    expect(forecastRoot([{kind:'win'}],'expected',true).positionalMean).toBeNull();
+    expect(forecastRoot([{kind:'win'}],'posterior',true).priority).toBeLessThan(1);
+    expect(forecastRoot([{kind:'win'}],'downside',false).priority).toBe(1);
   });
 
   it('restores the indexed board and matches incremental summaries to cold recomputation', () => {
