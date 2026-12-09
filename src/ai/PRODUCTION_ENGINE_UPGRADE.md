@@ -54,8 +54,10 @@ Both agents received the same time target, used their own private-side public vi
 | --- | ---: | ---: | ---: |
 | 100 ms | 4 | 4–4–0 | 0 |
 | 1,800 ms, initial set | 2 | 1–3–0 | 0 |
+| 1,800 ms, follow-up | 1 | 1–0–1 | 2 |
+| 1,800 ms, combined | 3 | 2–3–1 | 2 |
 
-The short-budget paired 95% bootstrap interval was 12.5–87.5%. The prevalidation configuration went 5–3 and the final configuration went 4–4 on the same seeds. This is a noisy finite ablation, so the gate was retained for the explicit tactical corrections in the replays. The initial 1,800 ms games favored the baseline. The observed outcomes provide no evidence of a general strength gain.
+The short-budget paired 95% bootstrap interval was 12.5–87.5%. The prevalidation configuration went 5–3 and the final configuration went 4–4 on the same seeds. This is a noisy finite ablation. The gate was retained for the explicit tactical corrections in the replays. The 1,800 ms follow-up won the first game on seed 29 and drew the color swap by insufficient material. The wall cap interrupted seed 137 at 56 plies and kept its color swap from starting. The three completed full-budget pairs scored 41.7%. The observed outcomes provide no evidence of a general strength gain and cannot rule out a strength regression at full budget.
 
 | Budget | Measure | Baseline → upgrade |
 | --- | --- | ---: |
@@ -67,8 +69,16 @@ The short-budget paired 95% bootstrap interval was 12.5–87.5%. The prevalidati
 | 1,800 ms, initial set | P95 / P99 wall | 1,800.77 / 1,845.13 → 1,800.21 / 1,845.09 ms |
 | 1,800 ms, initial set | Mean CPU / full depth | 879.62 ms / 2.81 → 913.66 ms / 3.08 |
 | 1,800 ms, initial set | Mean nodes / heap delta | 39,988 / −6,245 KiB → 42,848 / +6,535 KiB |
+| 1,800 ms, follow-up | Mean / P95 / P99 wall | 1,674.63 / 1,801.43 / 1,845.33 → 1,672.40 / 1,802.52 / 1,845.10 ms |
+| 1,800 ms, follow-up | Mean CPU / full depth | 794.39 ms / 3.28 → 817.24 ms / 3.13 |
 
-The first two comparisons recorded zero fallback or hard-failure events on both sides. The maximum latency at 1,800 ms was 1,845.30 ms for the baseline and 1,845.10 ms for the upgrade. The [short games](investigation-data/production-paired-100.jsonl), [prevalidation ablation](investigation-data/production-paired-100-prevalidation.jsonl), and [initial full-budget games](investigation-data/production-paired-1800.jsonl) include individual outcomes and runtime distributions.
+All three comparisons recorded zero fallback or hard-failure events on both sides. Across 1,800 ms games, the maximum latency was 1,845.38 ms for the baseline and 1,845.18 ms for the upgrade. The later engine source fingerprint differs by an erased TypeScript annotation on the root report mapper. The [short games](investigation-data/production-paired-100.jsonl), [prevalidation ablation](investigation-data/production-paired-100-prevalidation.jsonl), [initial full-budget games](investigation-data/production-paired-1800.jsonl), and [full-budget follow-up](investigation-data/production-paired-1800-followup.jsonl) include individual outcomes and runtime distributions.
+
+## Browser and rules verification
+
+The rules replay reached all three historical checkmates in 260 plies. The test suite covers the resolved 5 → 3 → 1-ply proof, hidden royal swaps, promotions, castling, en passant, and interrupted validation. The production build passed TypeScript and Vite checks.
+
+The Chromium smoke harness retried transient profile-file locks and now surfaces connection timeouts. Chrome in the restricted shell closed its debugging connection before navigation. The same checks passed against the isolated production build in Edge using a temporary headless profile. Normal search, rematches, reload, worker restart, and an injected watchdog stall all preserved the accepted move and reported the expected build or fallback provenance. The [browser smoke output](investigation-data/production-browser-smoke.jsonl) records the user-facing exports.
 
 ## Reproduction
 
@@ -81,5 +91,9 @@ node ai/investigateEngine.mjs --experiment=held-out --policies=production --budg
 node ai/investigateEngine.mjs --ref=463e3eb --experiment=held-out --policies=legacy --budgets=100,1800
 node ai/compareEngines.mjs 463e3eb 100 0 4103,5297,6719,8623 --match-belief-reuse --quality --wall-ms=180000
 node ai/compareEngines.mjs 463e3eb 1800 0 6719,8623 --match-belief-reuse --wall-ms=690000
+node ai/compareEngines.mjs 463e3eb 1800 0 29,137 --match-belief-reuse --wall-ms=555000
 npm --prefix .. test -- --configLoader runner --maxWorkers 2
+node ai/verifyWorkerExport.mjs http://127.0.0.1:5188/ normal
+node ai/verifyWorkerExport.mjs http://127.0.0.1:5188/ watchdog
+node ai/verifyWorkerExport.mjs http://127.0.0.1:5188/ restart
 ```
