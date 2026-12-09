@@ -1,5 +1,6 @@
 // From the repo root. See ENGINE_INVESTIGATION.md for the replay and experiment commands.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { PerformanceObserver, performance } from 'node:perf_hooks';
@@ -202,9 +203,13 @@ function stats(rows,explanations) {
 const budgets=option('budgets','0,100,450,900,1800').split(',').map(Number);
 const selectedIds=option('cases','all').split(',');
 const mode=option('experiment','replay');
-const rootVariants=option('policies','legacy,expected,posterior,downside,expected-threat,posterior-threat,downside-threat').split(',');
-const seedSet=mode==='held-out'?JSON.parse(readFileSync(new URL('./root-policy-holdout.json',import.meta.url),'utf8')):undefined;
+const validation=mode==='terminal-validation'||mode==='terminal-holdout';
+const rootVariants=option('policies',validation?'legacy,expected-threat,expected-threat-representative,expected-threat-challenge':
+  'legacy,expected,posterior,downside,expected-threat,posterior-threat,downside-threat').split(',');
+const seedSet=mode==='held-out'||mode==='terminal-holdout'?JSON.parse(readFileSync(new URL(
+  mode==='terminal-holdout'?'./terminal-validation-holdout.json':'./root-policy-holdout.json',import.meta.url),'utf8')):undefined;
 const output={mode,budgets,ref:option('ref','working'),seed:Number(option('seed',47)),fixtures:[],heldOut:[]};
+if(validation) output.engineHash=createHash('sha256').update(srcFor(output.ref)).digest('hex');
 const rounds=Number(option('repeats',1));
 const profile=new Session(), hits=new Map();
 const gc=[];
@@ -217,10 +222,11 @@ if(sampleCpu||sampleHeap) profile.connect();
 if(sampleCpu) {await post('Profiler.enable');await post('Profiler.start');}
 if(sampleHeap) await post('HeapProfiler.startSampling',{samplingInterval:32768,includeObjectsCollectedByMajorGC:true,includeObjectsCollectedByMinorGC:true});
 const isSelected=key=>selectedIds.includes('all')||selectedIds.includes(key);
-const isRootExperiment=mode==='root-policy'||mode==='held-out';
+const isRootExperiment=mode==='root-policy'||mode==='held-out'||validation;
 const experimentOptions=(variant,seed,budget)=>({
   timeBudgetMs:budget,diagnostics:true,random:seedFor(seed),
-  experimentalRootPolicy:variant==='legacy'?undefined:variant.split('-')[0],threatDirected:variant.endsWith('-threat'),
+  experimentalRootPolicy:variant==='legacy'?undefined:variant.split('-')[0],threatDirected:variant.includes('-threat'),
+  experimentalTerminalValidation:variant.endsWith('-challenge')?'challenge':variant.endsWith('-representative')?'representative':undefined,
 });
 
 // The referee uses actual powers only after a decision. Test every legal reply
@@ -253,29 +259,45 @@ function rootDecision(core,item,side,applied,report,startCpu,startHeap,wall) {
   const cpu=process.cpuUsage(startCpu);
   const heapDelta=process.memoryUsage().heapUsed-startHeap;
   const accepted=applied?.next;
+  const chosen=report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===moveLabel(accepted?.lastMove));
   return {selected:moveLabel(accepted?.lastMove),fallback:applied?.fallback??true,
     cpu:(cpu.user+cpu.system)/1000,heapDelta,wall,main:report.nodes,q:report.quiescenceNodes,mate:report.mateNodes,
     depth:report.completedDepth,layers:report.diagnostics?.layers,worlds:[report.sampledWorlds,report.distinctWorlds,report.deeplySearchedWorlds],
-    source:report.source,root:scoreCandidate(report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===moveLabel(accepted?.lastMove))),
+    source:report.source,root:scoreCandidate(chosen),sampledImmediateClaim:chosen?.perWorld.includes(999999)??false,
+    validation:report.terminalValidation,
     referee:referee(core,item.before,accepted,side)};
 }
 
 if(seedSet) {
   const frozen=await engine(seedSet.generatorCommit);
-  for(const [seed,plies] of seedSet.positions) {
+  const positions=seedSet.positions??seedSet.seeds.map((seed,index)=>[seed,seedSet.maxPlies,index%2===0?'real':'false',Math.floor(index/2)%2]);
+  for(const [seed,limit,category,parity] of positions) {
     const random=seedFor(seed);
     let before=frozen.createGame(random);
     const beliefs={white:frozen.createBeliefs(frozen.toPublicState(before,'white'),'white'),
       black:frozen.createBeliefs(frozen.toPublicState(before,'black'),'black')};
-    for(let ply=0;ply<plies&&before.status==='playing';ply++) {
+    let plies=0, cohort;
+    for(;plies<limit&&before.status==='playing';plies++) {
       const legal=frozen.allLegalMoves(before,before.turn);
       if(!legal.length) break;
+      if(category&&plies>=seedSet.firstPly&&plies%2===parity) {
+        const view=frozen.toPublicState(before,before.turn), local=beliefs[before.turn];
+        const actual=new Set(legal.filter(move=>frozen.applyMove(before,move)?.winner===before.turn).map(moveLabel));
+        if(category==='real'&&actual.size) {cohort={actual:[...actual]};break;}
+        if(category==='false'&&!actual.size&&!view.ownKingInCheck) {
+          const worlds=frozen.sampledWorlds(view,local,3,seedFor(output.seed+seed));
+          const hypothetical=worlds.flatMap(world=>frozen.allLegalMoves(world,view.turn).filter(move=>frozen.applyMove(world,move)?.winner===view.turn));
+          const plausible=hypothetical.filter(move=>legal.some(real=>moveLabel(real)===moveLabel(move)));
+          if(plausible.length) {cohort={hypothetical:[...new Set(plausible.map(moveLabel))]};break;}
+        }
+      }
       const next=frozen.applyMove(before,legal[Math.floor(random()*legal.length)]);
       const observer=other(before.turn);
       beliefs[observer]=frozen.updateBeliefs(beliefs[observer],frozen.toPublicState(before,observer),frozen.toPublicState(next,observer));
       before=next;
     }
     const side=before.turn;
+    if(category&&!cohort) {output.heldOut.push({seed,plies,category,skipped:'no matching position'});continue;}
     if(before.status==='over') {output.heldOut.push({seed,plies,skipped:before.reason});continue;}
     const item={before,view:frozen.toPublicState(before,side),beliefs:beliefs[side]};
     if(item.view.pieces.some(piece=>piece.side!==side&&piece.power!==undefined)) throw Error('Hidden held-out power in request');
@@ -296,7 +318,7 @@ if(seedSet) {
       const applied=frozen.applyAiIntent(before,item.view,report.finalCandidateScores.map(candidate=>candidate.move));
       runs.push({budget,variant,...rootDecision(frozen,item,side,applied,report,cpu,heap,wall)});
     }
-    output.heldOut.push({seed,plies,side,pieces:before.pieces.length,feasible,samples,...context,runs});
+    output.heldOut.push({seed,plies,category,cohort,side,pieces:before.pieces.length,feasible,samples,...context,runs});
   }
 }
 for(const fixture of seedSet?[]:entries) {
@@ -354,7 +376,7 @@ for(const fixture of seedSet?[]:entries) {
           promotion:[resolved.promotionUrgency(item.after,fixture.observer),resolved.promotionUrgency(item.after,other(fixture.observer))],
           kingNet:[resolved.mopUpBonus(item.after,fixture.observer),resolved.mopUpBonus(item.after,other(fixture.observer))]}},
         item.after,resolved,fixture.observer),runs:[]};
-    if(mode==='root-policy') detail.refereeContext=refereeContext(resolved,item.before,fixture.observer);
+    if(isRootExperiment) detail.refereeContext=refereeContext(resolved,item.before,fixture.observer);
     const stored=Array.from({length:12},(_,index)=>pressure(resolved,item,fixture.observer,3,output.seed+index));
     detail.coverage={three:stored.map(result=>({legal:result.legal,distinct:result.distinct,worst:result.worst})),
       threeRepresentative:stored[0],broad:pressure(resolved,item,fixture.observer,12,output.seed,performance.now()+35),
@@ -375,14 +397,14 @@ for(const fixture of seedSet?[]:entries) {
         immediateWin:after.winner===fixture.observer,terminal:after.reason};
     }).sort((a,b)=>Number(b.immediateWin)-Number(a.immediateWin)||a.hypotheticalLoss-b.hypotheticalLoss).slice(0,6);
     if(mode!=='screening') {
-      const variants=mode==='root-policy'?rootVariants:mode==='ablation'?['default','no-pvs','no-aspiration','no-tt','no-order','no-extensions','copy-transcript',
+      const variants=isRootExperiment?rootVariants:mode==='ablation'?['default','no-pvs','no-aspiration','no-tt','no-order','no-extensions','copy-transcript',
         'no-grace','no-quiet-checks','full-eval','full-root','no-planning']:mode==='mate-scale'?['default','bounded-mate']:['default'];
-      const rotation=mode==='root-policy'?item.ply%variants.length:0;
+      const rotation=isRootExperiment?item.ply%variants.length:0;
       for(const variant of [...variants.slice(rotation),...variants.slice(0,rotation)]) {
         const core=isRootExperiment||variant==='default'?current:await engine(option('ref','working'),variant);
         for(const budget of budgets) for(let repeat=0;repeat<rounds;repeat++) {
           const begin=performance.now(), cpu=process.cpuUsage(), heap=process.memoryUsage().heapUsed;
-          const report=await core.chooseAiMoveReport(item.view,item.beliefs,mode==='root-policy'?experimentOptions(variant,output.seed+repeat,budget):{timeBudgetMs:budget,diagnostics:true,
+          const report=await core.chooseAiMoveReport(item.view,item.beliefs,isRootExperiment?experimentOptions(variant,output.seed+repeat,budget):{timeBudgetMs:budget,diagnostics:true,
             random:seedFor(output.seed+repeat),graceMs:variant==='no-grace'?0:undefined,
             quietChecks:variant==='no-quiet-checks'?false:undefined,fullLeafEvaluation:variant==='full-eval'?true:undefined,
             rootSelection:variant==='full-root'?'full':undefined,planning:variant==='no-planning'?false:undefined});
@@ -393,7 +415,7 @@ for(const fixture of seedSet?[]:entries) {
               return {reason:child?.reason??null,enemyRoyal:label(resolved.royal(world,other(fixture.observer)).square)};
             }):undefined;
           const applied=resolved.applyAiIntent(item.before,item.view,report.finalCandidateScores.map(candidate=>candidate.move));
-          if(mode==='root-policy') {
+          if(isRootExperiment) {
             const original=report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===played);
             detail.runs.push({variant,budget,repeat,...rootDecision(resolved,item,fixture.observer,applied,report,cpu,heap,report.elapsedMs),
               originalRank:original?report.finalCandidateScores.indexOf(original)+1:null,original:scoreCandidate(original),

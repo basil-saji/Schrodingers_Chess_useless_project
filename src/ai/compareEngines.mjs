@@ -28,6 +28,8 @@ const settings = isMainThread ? {
   resume:flag('resume',null),
   quality:process.argv.includes('--quality'), chosenTactics:process.argv.includes('--tactics')||process.argv.includes('--tactics-only'),
   rootPolicy:flag('root-policy',null),directed:process.argv.includes('--threat-directed'),
+  terminalValidation:flag('terminal-validation',null),
+  baselineExpectedThreat:process.argv.includes('--baseline-expected-threat'),
 } : workerData.settings;
 const load = source => import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
@@ -52,13 +54,14 @@ const elapsedCpu=start=>{
 };
 const options=(budget,random,posterior,advanced)=>({
   timeBudgetMs:budget,random,planning:advanced&&settings.ablation.has('planning')?false:undefined,
-  posterior:advanced&&!settings.ablation.has('belief')?posterior:undefined,
+  posterior:(advanced&&!settings.ablation.has('belief')||!advanced&&settings.baselineExpectedThreat)?posterior:undefined,
   rootSelection:advanced&&settings.ablation.has('root')?'full':undefined,
   quietChecks:advanced&&settings.ablation.has('quiescence')?false:undefined,
   fullLeafEvaluation:advanced&&settings.ablation.has('evaluation')?true:undefined,
   graceMs:advanced&&settings.ablation.has('grace')?0:undefined,
-  experimentalRootPolicy:advanced?settings.rootPolicy??undefined:undefined,
-  threatDirected:advanced&&settings.directed,
+  experimentalRootPolicy:advanced?settings.rootPolicy??undefined:settings.baselineExpectedThreat?'expected':undefined,
+  threatDirected:advanced?settings.directed:settings.baselineExpectedThreat,
+  experimentalTerminalValidation:advanced?settings.terminalValidation??undefined:undefined,
 });
 function describe(scores) {
   if(!scores.length) return null;
@@ -91,7 +94,7 @@ async function play({ref,budget,seed,advancedSide,deadline}) {
     const engine=engines[sides[side]];
     return [side,engine.createBeliefs(engine.toPublicState(game,side),side)];
   }));
-  const posterior={particles:[]}, measurements={baseline:[],current:[]};
+  const posterior={baseline:{particles:[]},current:{particles:[]}}, measurements={baseline:[],current:[]};
   let reason;
   while(game.status==='playing') {
     const ply=game.history.length;
@@ -101,7 +104,7 @@ async function play({ref,budget,seed,advancedSide,deadline}) {
     const view=engine.toPublicState(game,side);
     const input=settings.reference&&team==='baseline'?{...view,pieces:game.pieces,castling:game.castling}:view;
     const start=performance.now(), cpu=nowCpu(), heap=process.memoryUsage().heapUsed;
-    const report=await engine.chooseAiMoveReport(input,beliefs[side],options(budget,rand(seed*4099+ply+1),posterior,team==='current'));
+    const report=await engine.chooseAiMoveReport(input,beliefs[side],options(budget,rand(seed*4099+ply+1),posterior[team],team==='current'));
     const result=current.applyAiIntent(game,view,report.finalCandidateScores.map(item=>item.move));
     const next=result?.next;
     const elapsed=performance.now()-start;
@@ -201,7 +204,7 @@ if(!isMainThread) {
 } else for(const ref of settings.refs) for(const budget of settings.budgets) {
   const checkpoint=(game)=>JSON.stringify([engineId,references[game.ref],game.budget,game.seed,game.advancedSide,
     settings.plies,settings.reference,settings.quality,[...settings.ablation].sort(),settings.jobs,
-    settings.memoryCapped?settings.memoryMb:null,settings.rootPolicy,settings.directed]);
+    settings.memoryCapped?settings.memoryMb:null,settings.rootPolicy,settings.directed,settings.terminalValidation,settings.baselineExpectedThreat]);
   const saved=new Map(settings.resume&&existsSync(settings.resume)?readFileSync(settings.resume,'utf8').trim().split(/\r?\n/)
     .filter(Boolean).map(line=>{const row=JSON.parse(line);return [row.key,row.game];}):[]);
   const games=[];
@@ -231,6 +234,7 @@ if(!isMainThread) {
   }
   const result=summarize(games);
   if(settings.chosenTactics) result.tactics=await tactics(ref,budget);
-  console.log(JSON.stringify({ref,baselineCommit:references[ref],budget,workers:settings.jobs,ablation:[...settings.ablation],
-    rootPolicy:settings.rootPolicy,threatDirected:settings.directed,...result}));
+  console.log(JSON.stringify({ref,baselineCommit:references[ref],engineHash:engineId,budget,workers:settings.jobs,ablation:[...settings.ablation],
+    rootPolicy:settings.rootPolicy,threatDirected:settings.directed,terminalValidation:settings.terminalValidation,
+    baselineExpectedThreat:settings.baselineExpectedThreat,...result}));
 }

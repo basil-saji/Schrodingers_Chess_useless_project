@@ -252,7 +252,7 @@ describe('advanced search regressions', () => {
     expect(applyMove(game,report.selectedMove!)?.reason).toBe('Checkmate');
   });
 
-  it.each([undefined,'downside'] as const)('labels a resolved 5, 3, 1 ply mating sequence with policy %s', async experimentalRootPolicy => {
+  it.each([undefined,'downside','expected'] as const)('labels a resolved 5, 3, 1 ply mating sequence with policy %s', async experimentalRootPolicy => {
     let game=state([piece('bk','black','king',3,3),piece('bq','black','queen',6,4),
       piece('wk','white','king',7,7)],'black');
     const turns=[
@@ -262,12 +262,14 @@ describe('advanced search regressions', () => {
     ];
     for(const {win,intent,reply} of turns) {
       const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),
-        {timeBudgetMs:1800,random:seeded(42),diagnostics:true,experimentalRootPolicy,threatDirected:true});
+        {timeBudgetMs:1800,random:seeded(42),diagnostics:true,experimentalRootPolicy,threatDirected:true,
+          experimentalTerminalValidation:experimentalRootPolicy==='expected'?'challenge':undefined});
       expect(report.source).toBe('PROVEN_MATE');
       expect(report.matePlies).toBe(win);
       expect(report.mateNodes).toBeGreaterThan(0);
       expect(report.completedDepth).toBe(0);
       expect(report.nodes).toBe(0);
+      expect(report.terminalValidation).toBeUndefined();
       expect(report.finalCandidateScores[0].evidence?.forecast).toBeUndefined();
       expect(report.stages?.mate).toBeGreaterThanOrEqual(0);
       expect(report.finalCandidateScores.find(({move})=>moveKey(move)===moveKey(intent))?.evidence?.forcedMatePlies).toBe(win);
@@ -275,6 +277,39 @@ describe('advanced search regressions', () => {
       if(reply) game=applyMove(game,reply)!;
     }
     expect(game.reason).toBe('Checkmate');
+  });
+
+  it('validates a speculative opening from public input and keeps the incumbent on interruption', async () => {
+    const game=createGame(seeded(19));
+    const pawns:Power[]=['king','bishop','pawn','queen','pawn','bishop','rook','pawn'];
+    const back:Power[]=['pawn','rook','pawn','pawn','knight','pawn','pawn','knight'];
+    game.pieces=game.pieces.map(unit=>unit.side==='white'?{...unit,
+      power:(unit.square.row===6?pawns:back)[unit.square.col]}:unit);
+    const hiddenRoyal=game.pieces.find(unit=>unit.side==='black'&&unit.power==='king')!;
+    const hiddenPawn=game.pieces.find(unit=>unit.side==='black'&&unit.power==='pawn')!;
+    const swapped={...game,pieces:game.pieces.map(unit=>unit===hiddenRoyal?{...unit,power:'pawn' as const}:
+      unit===hiddenPawn?{...unit,power:'king' as const}:unit)};
+    const input=(position:GameState)=>structuredClone({view:toPublicState(position,'white'),beliefs:createBeliefs(position,'white')});
+    expect(input(game)).toEqual(input(swapped));
+    const run=async ({view,beliefs}:ReturnType<typeof input>,step:number)=>{
+      let now=0;
+      const clock=vi.spyOn(performance,'now').mockImplementation(()=>now+=step);
+      try {
+        return await chooseAiMoveReport(view,beliefs,{timeBudgetMs:100,random:seeded(47),diagnostics:true,
+          experimentalRootPolicy:'expected',experimentalTerminalValidation:'challenge',threatDirected:true});
+      } finally {clock.mockRestore();}
+    };
+    const original=await run(input(game),0.12);
+    const alternate=await run(input(swapped),0.12);
+    expect(original.terminalValidation?.status).toBe('complete');
+    expect(original.finalCandidateScores).toEqual(alternate.finalCandidateScores);
+    const validated=original.finalCandidateScores.flatMap(candidate=>candidate.evidence?.validation?[candidate.evidence.validation]:[]);
+    expect(validated.some(evidence=>evidence.stress.some(probe=>probe.outcome==='illegal'))).toBe(true);
+    expect(validated.every(evidence=>evidence.representatives.every(probe=>!('purpose' in probe)))).toBe(true);
+    const interrupted=await run(input(game),0.3);
+    expect(interrupted.terminalValidation?.status).toBe('interrupted');
+    expect(interrupted.terminalValidation?.incumbent).toBe(interrupted.terminalValidation?.selected);
+    expect(interrupted.finalCandidateScores.every(candidate=>!candidate.evidence?.validation)).toBe(true);
   });
 
   it('keeps conditional wins, defeats and draws out of the positional mean', () => {
