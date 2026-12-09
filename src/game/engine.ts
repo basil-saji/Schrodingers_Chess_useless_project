@@ -1182,7 +1182,7 @@ export type AiSearchReport = {
   interruptedStages?:Array<'belief'|'generation'|'screening'|'mate'|'search'|'planning'>;
   softOverrunMs?:number; hardFailure?:boolean; graceUsedMs?:number; graceCompletedLayer?:boolean; graceChangedMove?:boolean;
   transport?:{startup?:number; postMessage:number; requestTransit?:number; resultTransit?:number; apply:number; preparation:number};
-  workerClocks?:{received:number; finished:number};
+  workerClocks?:{ready?:number; received:number; finished:number};
 };
 export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean };
 
@@ -1199,7 +1199,8 @@ export function workerFallbackReport(source:'WORKER_FALLBACK'|'ERROR_FALLBACK',e
 
 export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefState,options:AiSearchOptions={}):Promise<AiSearchReport> {
   const aiSide=beliefs.observer;
-  const budget=options.timeBudgetMs??AI_SEARCH_TIME_BUDGET_MS;
+  const givenBudget=options.timeBudgetMs;
+  const budget=givenBudget!==undefined&&Number.isFinite(givenBudget)?Math.max(0,givenBudget):AI_SEARCH_TIME_BUDGET_MS;
   const startTime=performance.now(), deadline=startTime+budget;
   const deadlineEnabled=budget>0;
   const grace=Math.min(100,Math.max(0,options.graceMs??AI_SEARCH_GRACE_MS),budget*0.1);

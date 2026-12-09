@@ -106,7 +106,7 @@ export function App() {
     const bootStart=workerRef.current?undefined:performance.timeOrigin+performance.now();
     const softDeadline=started+AI_SEARCH_TIME_BUDGET_MS;
     const hardDeadline=softDeadline+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS;
-    let startup:number|undefined, postMessage=0, sentAt=0, settled=false;
+    let postMessage=0, sentAt=0, settled=false;
     try {
       workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
     } catch {
@@ -126,14 +126,11 @@ export function App() {
         workerRef.current = null;
       }
       const clocks=report.workerClocks, arrived=performance.timeOrigin+performance.now();
+      const startup=bootStart!==undefined&&clocks?.ready!==undefined?Math.max(0,clocks.ready-bootStart):undefined;
       resolve({...report,transport:{startup,postMessage,requestTransit:clocks?Math.max(0,clocks.received-sentAt):undefined,
         resultTransit:clocks?Math.max(0,arrived-clocks.finished):undefined,apply:0,preparation:0}});
     };
-    const onMessage = (event:MessageEvent<AiSearchReport|{readyAt:number}>) => {
-      if('readyAt' in event.data) {
-        if(bootStart!==undefined) startup=Math.max(0,event.data.readyAt-bootStart);
-        return;
-      }
+    const onMessage = (event:MessageEvent<AiSearchReport>) => {
       if(performance.now()>=hardDeadline) onWatchdog();
       else settle(event.data);
     };
