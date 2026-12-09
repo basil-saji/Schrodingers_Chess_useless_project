@@ -1,42 +1,60 @@
-# Stockfish 19 browser engine
+# Schrödinger's Chess — Stockfish 19 Derived Engine
 
-This experimental branch starts at `single` commit `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. Pick **Stockfish 19 (experimental)** or **Legacy** in the singleplayer engine selector before starting a game. Multiplayer uses its existing code path.
+Select **Stockfish 19 (experimental)** or **Legacy** before starting singleplayer. This branch originated from `single` at `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. Its compatibility-gated baseline was `06c774857e271c9c66ac60f374300eaedbcd682f`. Multiplayer continues to use the TypeScript referee.
 
-## Search and rules
+## Variant engine
 
-The game worker receives the observer’s public transcript and beliefs. It draws up to three representative worlds with the existing joint probability engine. The adapter encodes resolved movement powers, eligible castling rights, effective en passant, clocks, and the reversible history it can reconstruct. It rejects unsupported roots. Stockfish enumerates each accepted root with UCI perft, and the adapter requires the exact referee move set before using scores.
+The patch modifies the C++ engine derived from [Stockfish 19](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19), commit `edb0d9db6731067ec50ce619ff372b463bc4dd5d), via [Stockfish.js 19.0.1](https://github.com/nmrugg/stockfish.js/tree/v19.0.1). The UCI identity includes `Schrodinger-v1`. The application requires that identity before transferring a position.
 
-The same single-threaded WASM worker handles sequential UCI commands across the match. Discovery uses MultiPV and includes tactical and immediate-winning referee intents. The orchestrator searches common candidates with `searchmoves` in every distinct world. Independent draws retain their empirical probability mass, with identical positions searched once. Candidate ranking uses bounded, root-perspective centipawn utility, a separate mate scale, and a downside penalty. Each winning candidate needs scores in all represented worlds. The referee validates executed moves against the actual position. Separate resolved searches can still value continuations that depend on knowing which world is real.
+- Back-rank pawns remain pawns. They attack and advance according to color and promote only on a legal move to their promotion rank. The patch gives every pawn square an actual Zobrist key and updates the promotion hash accordingly.
+- The seventh FEN field `dp=<hex>` encodes the still eligible double-advance squares as an A1-low bitboard. Generation and TT move validation consult it. Moves and captures clear affected rights, a null move preserves them, and make/unmake restores them with the other position state. Rights contribute to the position and pawn hashes. The adapter reconstructs the reversible history needed for threefold repetition.
+- Royal pieces come from movement powers. The engine checks its own royal's safety after a capture, including an opposing royal capture. Royal capture ends the search line as a win. Castling checks the transit square and the final occupancy with the rook moved. En passant is available only when the resulting occupancy leaves the capturer's royal safe.
+- Search and perft honor checkmate, stalemate, automatic fifty-move draws, threefold repetition, and the referee's insufficient-material policy. The patch removes Stockfish's twofold search-cycle shortcut. Standard Syzygy tables are disabled in the WASM build.
+- The bundled Lite NNUE uses its original weights and piece-square features. For upstream builds with the full features, the patch excludes untrained back-rank pawn threat and pawn-pair indices symmetrically in full and incremental evaluation. Stockfish retains iterative deepening, alpha-beta/PVS, transposition tables, quiescence, and move ordering. Ordinary chess training leaves the accuracy of unusual pawn and royal evaluations unverified.
 
-The existing 1,800 ms budget covers inference, readiness, discovery, and evaluation. The Stockfish scheduler leaves time for the legacy search if a world is unsuitable, scores are incomplete, or the worker fails. The game shows the reason when it falls back, and Game Debug Export records the backend, world coverage, UCI timing, and selected scores. A timed-out command retires the nested worker so an old `bestmove` cannot settle a new search. The outer worker retains its existing watchdog and cancellation behavior.
+## Browser search
 
-## Compatibility
+Public observations and observer-specific beliefs supply up to three representative worlds. The adapter passes only hypothetical resolved assignments to a persistent, single-threaded Stockfish worker. A terminal hypothetical world supplies no continuation for a game in progress. The scheduler can resample it within the same budget and records that event. If a supplied position is playable, the worker checks Stockfish's legal root set against the referee before using scores.
 
-Unmodified Stockfish 19 is usable on a restricted subset of resolved positions. **All 40 randomized openings tested had at least one incompatible condition.** Ordinary chess forbids pawns on either back rank. Schrödinger’s Chess can start with them there. After such a pawn reaches its usual double-advance rank, our rules remember that it already moved. Ordinary FEN has no field for that distinction. The variant also recognizes a royal capture in positions Stockfish rejects because the inactive king is already attacked. No pieces or moves are transformed to bypass validation.
+MultiPV discovers promising common moves, then `searchmoves` evaluates them in every distinct world. Duplicate draws keep their empirical mass without repeating UCI work. Mate scores and centipawns use separate scales, with a downside penalty. A candidate needs valid evaluations in every represented world. The referee validates ranked intents against the actual board before any move is applied. Independently searched continuations still approximate play under hidden information, since each search sees all powers in its own hypothetical world.
 
-A source-level extension involves more than changing FEN validation in [`Position::set`](https://github.com/official-stockfish/Stockfish/blob/sf_19/src/position.cpp). The double-advance eligibility bit would have to survive make/unmake and participate in position keys, repetition, FEN, and both pawn generation and pseudo-legality. Royal capture requires variant terminal handling and review of search assumptions about both kings. Back-rank pawns require validation of move generation and NNUE behavior outside its usual training positions. These changes would require a separate WASM build and rules-equivalence testing. This branch keeps the official Stockfish 19-derived binary and keeps the game’s referee, beliefs, full-belief tactical screening, and legacy search intact.
+The existing 1,800 ms includes inference, readiness, discovery, and evaluation. A bounded reserve remains for Legacy if initialization, sampling, parity, coverage, or the UCI deadline prevents a Stockfish decision. The UI and debug export report the engine used, failure category, search coverage, and timings. After the PWA caches the loader and matching WASM, play works offline.
 
-## Build and benchmarks
+## Build and reproduce
 
-From the repository root, run `npm ci`, then `npm run dev` or `npm run build`. The production service worker precaches the versioned WASM and its matching loader. Once the PWA finishes its initial cache, it needs no chess API or engine download. From `src`, with Node 22+ and Chromium, run:
+From the repository root use `npm ci`, `npm run dev`, `npm run build`, and `npm test`. Rebuilding the engine requires Bash, GNU Make, Python, Node, and Emscripten **6.0.9**. With the SDK activated, run these commands from `src`.
 
-```powershell
-npm --prefix .. test -- --configLoader runner --maxWorkers 2
-node ai/replayWorkerIncident.mjs working stockfish
-node ai/replayWorkerIncident.mjs working stockfish-duel
+```bash
+bash ai/stockfish/variant/build.sh /tmp/stockfish-variant-wasm
+bash ai/stockfish/variant/build.sh /tmp/stockfish-variant-native native
 ```
 
-Set `CHROME_PATH` when using Edge or a non-default Chromium installation. The browser comparison exercises the actual controller and workers with four observer-scoped positions, shared evidence and seeds. The fixture supplies explicit synthetic constraints so the test can exercise several eligible worlds. Browser perft matched the referee on castling, en passant, capture promotion, and checkmate. The endgame driver swaps backend colors on a queen and a rook conversion fixture. These are sanity checks, with no basis for an Elo claim.
+The build verifies the archived source and embedded Lite net, applies the [C++ patch](variant/sf19-schrodinger.patch) with zero fuzz, and uses the pinned build lockfile. The WASM target uses SIMD, full LTO, Asyncify for single-thread cancellation, and the embedded `nn-61e7af4bb97d.nnue` network. See the [source notice](vendor/SOURCE.md) for corresponding source and checksums.
 
-The four-position comparison observed one cold initialization fallback and three successful cross-world decisions covering 3, 3, and 2 distinct resolved positions. Those Stockfish decisions took about **1.49 s** each. Legacy took **1.60–1.72 s** on the same inputs. Each selected move had zero immediate net capture exposure in the offline referee’s one-capture, one-recapture check. Depth values are engine-specific. The four small endgame runs ended in checkmate, with two wins per backend following the fixture’s advantaged color. There were two reported legacy substitutions in the selected Stockfish seat, one during initialization and one UCI deadline. All resulting moves were accepted by the referee. The production Edge test reloaded the PWA offline and read the exact 1,845,971-byte WASM through its service worker.
+From the repository root, point the differential tests at either the generated WASM loader or a native binary. The full-game test uses resolved referee positions to isolate C++ rule compatibility. It runs fixed-depth self-play and games against seeded random legal moves. Hidden-information gameplay is exercised separately through the browser worker.
 
-| Verified single-thread WASM | Download before compression | Ready in Node | Sampled peak Node RSS |
-| --- | ---: | ---: | ---: |
-| Lite | 1.85 MB | 329 ms | 98 MiB |
-| Full | 99.17 MB | 1,289 ms | 456 MiB |
+```bash
+SCHRODINGER_STOCKFISH=/tmp/stockfish-variant-wasm/stockfish-19-schrodinger.js \
+SCHRODINGER_OPENINGS=1000 SCHRODINGER_GAMES=100 SCHRODINGER_REPORT=/tmp/stockfish-games.json \
+npm test -- --config src/ai/stockfish/variant/vitest.config.mjs --reporter verbose --disableConsoleIntercept
+```
 
-These are one cold desktop process per build, with a 16 MB hash and 300 ms search. RSS includes the Node process. Browser startup varies with scheduling and transport. Mobile hardware and browser peak heap remain unmeasured. The bundled Lite version avoids cross-origin-isolation requirements and the substantially larger full-network resource cost.
+From `src`, the production browser replay uses the real controller and workers. Set `CHROME_PATH` for Edge or a non-default Chromium install.
 
-## Source and licensing
+```bash
+node ai/replayWorkerIncident.mjs working stockfish
+node ai/replayWorkerIncident.mjs working stockfish-random
+SCHRODINGER_GAME_EXPORT=/path/to/game.md node ai/replayWorkerIncident.mjs working stockfish-replay
+```
 
-The unmodified [Stockfish.js 19.0.1 Lite release](https://github.com/nmrugg/stockfish.js/releases/tag/v19.0.1) derives from [official Stockfish 19](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19), upstream commit `edb0d9db6731067ec50ce619ff372b463bc4dd5d`. The production build includes the GPLv3 notice, corresponding source archive, and the exact embedded `nn-61e7af4bb97d.nnue` network as downloads. The runtime uses the copy of the network already embedded in the WASM. Asset checksums and build directions accompany the engine. [Source notice](vendor/SOURCE.md) · [GPLv3 license](vendor/Copying.txt)
+## Measurements
+
+The WASM differential run searched 1,000 playable randomized White starts and 988 subsequent Black positions. Seven additional initial layouts already had no legal move under the referee and were tracked separately. The generator currently labels such layouts as playing. That referee behavior is outside the engine patch.
+
+One hundred fixed-depth WASM games ended under referee rules. Every root matched the referee, including the random opponent's turns. The games contained 5,062 legal plies, with 4,472 actual Stockfish searches, 88 checkmates, eight threefold draws, and four royal captures. The differential fixtures also verified three-ply perft, pawn-right keys, state transitions, royal capture, castling, promotion, en passant, fifty-move draws, and a third occurrence as a terminal UCI root.
+
+The supplied 47-ply game was replayed with the actual Edge workers at all 24 recorded AI positions. The old build used Legacy 24 times because of back-rank pawns. The variant built with Emscripten used Stockfish on 23 turns, including 17 analyses spanning three distinct worlds. It used Legacy once during cold initialization. The referee accepted the resulting rankings at every turn. Wall-time median and p95 were 1,490 ms and 1,502 ms with the variant, compared with 1,608 ms and 1,803 ms on the baseline. These were local measurements of the replay and establish no playing-strength advantage.
+
+The WASM is 1,848,985 bytes uncompressed (about 1.20 MB gzip) and the loader is 28,230 bytes. A desktop Node cold start with a 16 MiB hash took 436 ms, an idle `isready` round trip took 0.50 ms, and one 300 ms search returned in 306 ms. Peak process RSS including Node was 109 MiB. In the Edge replay, the cold UCI startup took 1,558 ms. Browser worker peak memory and physical mobile performance remain unmeasured.
+
+The production PWA smoke test upgraded from the previous service worker, removed its obsolete WASM cache, and read the new 1,848,985-byte asset offline. Gameplay and export continued offline with observer-scoped worker inputs and belief memory preserved between moves.

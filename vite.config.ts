@@ -17,6 +17,9 @@ export default defineConfig({
         this.emitFile({type:'asset',fileName:'stockfish-19.COPYING.txt',source:build.stockfishLicense});
         this.emitFile({type:'asset',fileName:'stockfish-19.SOURCE.md',source:build.stockfishSource});
         this.emitFile({type:'asset',fileName:'stockfish-js-19.0.1-source.tar.gz',source:build.stockfishArchive});
+        this.emitFile({type:'asset',fileName:'sf19-schrodinger.patch',source:build.stockfishPatch});
+        this.emitFile({type:'asset',fileName:'build.sh',source:build.stockfishBuild});
+        this.emitFile({type:'asset',fileName:'stockfish-js.package-lock.json',source:build.stockfishBuildLock});
         this.emitFile({type:'asset',fileName:'nn-61e7af4bb97d.nnue',source:build.stockfishNetwork});
         this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify({
           ...build.identity, branch: build.branch,

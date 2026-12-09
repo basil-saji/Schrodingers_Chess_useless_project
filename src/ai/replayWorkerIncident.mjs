@@ -15,11 +15,30 @@ const src=dirname(here);
 const repo=dirname(src);
 const buildRoot=mkdtempSync(join(tmpdir(),'chess-worker-build-'));
 const fixtures=JSON.parse(readFileSync(join(here,'worker-incident-fixtures.json'),'utf8'));
+function loadExport(path) {
+  if(!path) throw new Error('Set SCHRODINGER_GAME_EXPORT to the Game Debug Export path');
+  const markdown=readFileSync(path,'utf8');
+  const observer=markdown.match(/^- AI: (White|Black)\s*$/m)?.[1].toLowerCase();
+  const mapping=markdown.split('## Piece Mapping')[1]?.split('## Move History')[0]??'';
+  const powers=Object.fromEntries([...mapping.matchAll(/^(?:White|Black) \| ([A-H][1-8]) \| \w+ \| (\w+)\s*$/gm)]
+    .map(match=>[match[1].toLowerCase(),match[2].toLowerCase()]));
+  const history=markdown.split('## Move History')[1]?.split('## AI Search Telemetry')[0]??'';
+  const decisions=[], moves=[];
+  for(const match of history.matchAll(/^(\d+) \| (White|Black) \| [^|]+ \| ([A-H][1-8]) → ([A-H][1-8])([^\r\n]*)/gm)) {
+    if(Number(match[1])!==moves.length+1) throw new Error('Noncontiguous move history');
+    const promotion=match[5].match(/Promoted to (Queen|Rook|Bishop|Knight)/i)?.[1].toLowerCase();
+    moves.push((match[3]+match[4]).toLowerCase()+(promotion?(promotion==='knight'?'n':promotion[0]):''));
+    if(match[2].toLowerCase()===observer) decisions.push([Number(match[1])]);
+  }
+  if(!observer||Object.keys(powers).length!==32||!moves.length||!decisions.length) throw new Error('Incomplete Game Debug Export');
+  return {observer,powers,moves,decisions};
+}
 const read=(path)=>ref==='working'?readFileSync(join(repo,path),'utf8'):
   execFileSync('git',['show',`${ref}:${path}`],{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const sources=['game/engine.ts','ai/ai.worker.ts','ai/buildIdentity.ts','ai/beliefMemory.ts','ai/jointBelief.ts',
   'ai/threatBelief.ts','ai/browserWorker.ts','ai/workerProtocol.ts','ai/stockfish/position.ts','ai/stockfish/search.ts',
-  'ai/stockfish/uci.ts','ai/stockfish/vendor/stockfish-19-lite-single.js','ai/stockfish/vendor/stockfish-19-lite-single.wasm'];
+  'ai/stockfish/uci.ts','ai/stockfish/vendor/stockfish-19-lite-single.js','ai/stockfish/vendor/stockfish-19-lite-single.wasm',
+  'ai/stockfish/vendor/stockfish-19-schrodinger.js','ai/stockfish/vendor/stockfish-19-schrodinger.wasm'];
 for(const path of sources) {
   let contents;
   try {
@@ -41,7 +60,7 @@ const driver=legacy?`
     return {request:requestAiMove,reset(){cancelAiRef.current?.();workerRef.current?.terminate();workerRef.current=null;}};
   }
 `:`import {createBrowserAiWorker} from './ai/browserWorker';`;
-const derived=scenario==='stockfish'||scenario==='stockfish-duel';
+const derived=scenario==='stockfish'||scenario==='stockfish-duel'||scenario==='stockfish-random';
 writeFileSync(join(buildRoot,'replay.ts'),`
 import {AI_SEARCH_GRACE_MS,AI_SEARCH_TIME_BUDGET_MS,AI_WORKER_TRANSPORT_MS,workerFallbackReport,
   createGame,createBeliefs,toPublicState,updateBeliefs,applyMove,applyAiIntent,allLegalMoves,inCheck} from './game/engine';
@@ -62,6 +81,39 @@ const square=name=>({row:8-Number(name[1]),col:'abcdefgh'.indexOf(name[0])});
 const intent=move=>({from:square(move),to:square(move.slice(2)),promotion:move.slice(4)||undefined});
 const rand=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
 ${derived?`
+async function checkRandomGames(plyLimit) {
+  const games=[];
+  for (const seed of [411,411,772,772]) {
+    const stockfishSide=games.length%2?'black':'white';
+    const random=rand(seed);
+    let game=createGame(random);
+    const seats={white:createBrowserAiWorker(),black:createBrowserAiWorker()};
+    const beliefs=Object.fromEntries(['white','black'].map(side=>[side,createBeliefs(toPublicState(game,side),side)]));
+    const decisions=[];
+    try {
+      while(game.status==='playing'&&decisions.length<plyLimit) {
+        const side=game.turn, view=toPublicState(game,side);
+        const requested=side===stockfishSide?'stockfish19':'legacy';
+        const report=await seats[side].request(view,beliefs[side],performance.now(),true,seed*1000+decisions.length,requested);
+        if(!report) throw new Error('No worker response');
+        const answer=applyAiIntent(game,view,report.finalCandidateScores.map(candidate=>candidate.move),beliefs[side]);
+        if(!answer) throw new Error('No referee-validated move');
+        const sf=report.diagnostics?.stockfish;
+        decisions.push({side,requested,used:answer.fallback?answer.mechanism:sf?.used??(requested==='legacy'?'legacy':'worker-fallback'),
+          reason:sf?.reason,category:sf?.fallbackCategory,worlds:sf?.crossWorld,samples:sf?.sampled,
+          valid:!answer.fallback,ms:report.elapsedMs,source:report.source,move:toUci(answer.next.lastMove)});
+        for(const observer of ['white','black']) {
+          beliefs[observer]=updateBeliefs(beliefs[observer],toPublicState(game,observer),toPublicState(answer.next,observer));
+        }
+        game=answer.next;
+      }
+      games.push({seed,stockfishSide,decisions,status:game.status,winner:game.winner,reason:game.reason});
+    } finally {
+      for(const seat of Object.values(seats)) seat.reset();
+    }
+  }
+  return games;
+}
 async function checkStockfish(duel) {
   const price={pawn:100,knight:320,bishop:330,rook:500,queen:900,king:20000};
   // Offline only. No actual opponent assignment from this referee calculation
@@ -192,7 +244,7 @@ async function checkStockfish(duel) {
   for(let seed=1;seed<=40;seed++) if('reason' in adaptWorld(createGame(rand(seed)))) incompatible++;
   return {rows,rules,incompatible,totalOpenings:40};
 }`:''}
-async function play(fixture,counter,limit,fullGame=false) {
+async function play(fixture,counter,limit,fullGame=false,backend) {
   const client=createBrowserAiWorker(),observer=fixture.observer;
   let game=fullGame?createGame(rand(counter)):loadGame(fixture,counter);
   let beliefs=createBeliefs(toPublicState(game,observer),observer);
@@ -207,7 +259,7 @@ async function play(fixture,counter,limit,fullGame=false) {
         if(outputs.length>=limit) break;
         if(previous.pieces.some(piece=>piece.side!==observer&&piece.power!==undefined)) throw Error('hidden input');
         const start=performance.now();
-        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply);
+        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply,backend);
         if(!report) throw Error('missing response');
         tested=applyAiIntent(game,previous,report.finalCandidateScores.map(row=>row.move),beliefs);
         if(!tested) throw Error('no legal applied move at '+ply);
@@ -217,7 +269,8 @@ async function play(fixture,counter,limit,fullGame=false) {
           nodes:report.nodes,moveMs:performance.now()-start,engineMs:report.elapsedMs,
           beliefMs:report.stages?.belief,inferenceMs:diagnostics?.belief?.inferenceMs,
           threatMs:diagnostics?.belief?.threatMs,observed:diagnostics?.belief?.snapshot?.ply,
-          heap:performance.memory?.usedJSHeapSize, fallback:tested.fallback,mechanism:tested.mechanism});
+          heap:performance.memory?.usedJSHeapSize, fallback:tested.fallback,mechanism:tested.mechanism,
+          stockfish:diagnostics?.stockfish});
       }
       const human=fullGame&&game.turn!==observer;
       const legal=human?allLegalMoves(game,game.turn):undefined;
@@ -231,11 +284,12 @@ async function play(fixture,counter,limit,fullGame=false) {
   } finally {client.reset();}
 }
 window.runIncident=async (fixtures,scenario)=>{
-  ${derived?`return checkStockfish(scenario==='stockfish-duel');`:''}
+  ${derived?`return scenario==='stockfish-random' ? checkRandomGames(fixtures.variantPlyLimit) : checkStockfish(scenario==='stockfish-duel');`:''}
   if(scenario==='games') return [
     await play({observer:'white'},29,280,true),
     await play({observer:'black'},137,280,true),
   ];
+  if(scenario==='stockfish-replay') return [await play(fixtures,1,Infinity,false,'stockfish19')];
   const position=/^m([12])p([0-9]+)$/.exec(scenario);
   if(position) {
     const index=Number(position[1])-1;
@@ -320,7 +374,9 @@ try {
   if(Number(throttle)>1) await rpc('Emulation.setCPUThrottlingRate',{rate:Number(throttle)});
   await rpc('Page.navigate',{url});
   await waitFor(()=>evaluate('typeof window.runIncident === "function"'));
-  const games=await evaluate(`window.runIncident(${JSON.stringify(fixtures)},${JSON.stringify(scenario)})`,true);
+  const input=scenario==='stockfish-random'?{variantPlyLimit:Number(process.env.SCHRODINGER_BROWSER_PLIES??12)}:
+    scenario==='stockfish-replay'?loadExport(process.env.SCHRODINGER_GAME_EXPORT):fixtures;
+  const games=await evaluate(`window.runIncident(${JSON.stringify(input)},${JSON.stringify(scenario)})`,true);
   const record=JSON.stringify({ref,scenario,throttle,network,errors,games});
   if(output) writeFileSync(output,record+'\n');
   else console.log(record);

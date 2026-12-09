@@ -5,9 +5,9 @@ Project Link : https://useless-chess.vercel.app/
 
 ## Schrödinger's Chess — Stockfish 19 Derived Engine
 
-This experimental branch derives from `single` at `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. In singleplayer, choose **Stockfish 19 (experimental)** for compatible resolved positions or **Legacy** for the original engine. Run `npm ci` and `npm run dev`. A production build caches the versioned engine locally for offline play after setup.
+This experimental branch derives from `single` at `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. In singleplayer, choose **Stockfish 19 (experimental)** for the Schrödinger-adapted C++ engine or **Legacy** for the original engine. Run `npm ci` and `npm run dev`. A production build caches the versioned engine locally for offline play after setup.
 
-The AI's public move memory and joint probabilities generate three representative worlds. A position adapter checks compatibility, a persistent Stockfish 19 WASM worker scores common candidate moves, and the existing referee validates the final move. Randomized openings commonly place Pawn-powered pieces on the back rank and need the legacy rules-aware search. The game and exports show when the backend switches.
+The AI's public move memory and joint probabilities generate three representative worlds. The patched Stockfish 19 engine supports variant pawns on back ranks, persistent pawn double-advance rights and terminal royal captures. Its persistent WASM worker scores common moves across the sampled worlds, and the TypeScript referee validates the final move. The game and debug export identify the backend actually used.
 
 The [architecture, compatibility notes, setup and benchmark results](src/ai/stockfish/README.md) document the exact WASM and NNUE assets, corresponding source, GPLv3 license, and reproducible tests.
 

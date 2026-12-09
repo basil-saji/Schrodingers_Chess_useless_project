@@ -9,7 +9,9 @@ export type DecisionBackend=(state:PublicState,beliefs:BeliefState,options:AiSea
 export const legacyBackend:DecisionBackend=chooseAiMoveReport;
 export type StockfishRun={
   requested:'stockfish19'; used:BackendName; version:string; reason?:string;
+  fallbackCategory?:'incompatible'|'initialization'|'sampling'|'coverage'|'budget'|'engine'|'invalid-result';
   sampled:number; distinct:number; compatible:number; startupMs?:number; wallMs:number;
+  terminalWorlds?:number;
   discovery:number; crossWorld:number; rootChecks:number;
   selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
 };
@@ -34,9 +36,10 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
       draws.push(value);
       return value;
     });
-    const fallback=async(reason:string)=>{
+    const fallback=async(reason:string, category:NonNullable<StockfishRun['fallbackCategory']>)=>{
       run.reason=reason;
-      run.startupMs=engine.startupMs;
+      run.fallbackCategory=category;
+      run.startupMs??=engine.startupMs;
       run.wallMs=performance.now()-started;
       const progress=options.progress && ((stage:Parameters<NonNullable<AiSearchOptions['progress']>>[0], report?:AiSearchReport)=>
         options.progress?.(stage,report&&{...report,diagnostics:{...report.diagnostics,stockfish:{...run}}}));
@@ -53,26 +56,38 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
     try {
       options.progress?.('belief');
       const work={inferenceMs:0,samplingMs:0};
-      const worlds=sampledWorlds(view,beliefs,3,samplingRandom,finishAt,options.posterior,false,work);
-      run.sampled=worlds.length;
-      if(!worlds.length) return fallback('No admissible representative worlds');
       const resolved=view.pieces.filter(piece=>piece.side!==beliefs.observer)
         .every(piece=>Array.isArray(beliefs[piece.id])&&(beliefs[piece.id] as unknown[]).length===1);
-      if(worlds.length<3&&!resolved) return fallback('Representative sampling did not finish');
-
+      const worlds:GameState[]=[];
       const trials=new Map<string,Trial>(), incompatible=new Set<string>();
-      for(const state of worlds) {
-        const position=adaptWorld(state);
-        if('reason' in position) {incompatible.add(position.reason);continue;}
-        const key=position.command;
-        const existing=trials.get(key);
-        if(existing) existing.occurrences++;
-        else trials.set(key,{state,position,occurrences:1});
-        run.compatible++;
+      const target=resolved?1:3;
+      for(let batch=0;batch<3&&worlds.length<target&&performance.now()<finishAt;batch++) {
+        const samples=sampledWorlds(view,beliefs,target-worlds.length,samplingRandom,finishAt,options.posterior,false,work);
+        if(!samples.length) break;
+        run.sampled+=samples.length;
+        for(const state of samples) {
+          const position=adaptWorld(state);
+          if('reason' in position) {
+            // A decision is requested for a game in progress. An already ended
+            // hypothetical position cannot supply a continuation for that turn.
+            if(position.terminal) run.terminalWorlds=(run.terminalWorlds??0)+1;
+            else incompatible.add(position.reason);
+            continue;
+          }
+          worlds.push(state);
+          const key=position.command;
+          const existing=trials.get(key);
+          if(existing) existing.occurrences++;
+          else trials.set(key,{state,position,occurrences:1});
+          run.compatible++;
+        }
+        if(incompatible.size||!run.terminalWorlds) break;
       }
       run.distinct=trials.size;
-      if(incompatible.size) return fallback([...incompatible].join('; '));
-      if(finishAt-performance.now()<220) return fallback('Insufficient shared Stockfish budget');
+      if(incompatible.size) return fallback([...incompatible].join('; '),'incompatible');
+      if(!worlds.length) return fallback('No admissible nonterminal representative worlds','sampling');
+      if(worlds.length<target) return fallback('Representative sampling did not finish','sampling');
+      if(finishAt-performance.now()<220) return fallback('Insufficient shared Stockfish budget','budget');
       await engine.ready(Math.min(finishAt-160,performance.now()+400));
       run.startupMs=engine.startupMs;
 
@@ -81,19 +96,22 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
       for(const {position} of positions) {
         const legal=await engine.legalMoves(position,Math.min(finishAt,performance.now()+140));
         if(legal.size!==position.legal.size||[...legal].some(move=>!position.legal.has(move))) {
-          return fallback('Stockfish and referee legal root moves differ');
+          return fallback('Stockfish and referee legal root moves differ','incompatible');
         }
         run.rootChecks++;
       }
+      const sharedRoots=[...positions[0].position.legal.keys()].filter(move=>
+        positions.every(({position})=>position.legal.has(move)));
+      if(!sharedRoots.length) return fallback('No move is legal in every representative world','coverage');
       const candidateMoves=new Set<string>();
-      const proven=new Set<string>(positions[0].position.legal.keys());
+      const proven=new Set(sharedRoots);
       const discoveryEnd=performance.now()+Math.max(0,finishAt-performance.now())*.38;
       let nodes=0;
       for(const [index,{position,state}] of positions.entries()) {
         const end=performance.now()+(discoveryEnd-performance.now())/(positions.length-index);
-        if(end-performance.now()<45) return fallback('Stockfish candidate discovery did not finish');
-        const analysis=await engine.analyze(position,end);
-        if(!position.legal.has(analysis.best)) return fallback('Stockfish returned an invalid discovery move');
+        if(end-performance.now()<45) return fallback('Stockfish candidate discovery did not finish','budget');
+        const analysis=await engine.analyze(position,end,sharedRoots,Math.min(2,sharedRoots.length));
+        if(!sharedRoots.includes(analysis.best)) return fallback('Stockfish returned an invalid discovery move','invalid-result');
         run.discovery++;
         nodes+=Math.max(0,...analysis.lines.map(line=>line.nodes));
         candidateMoves.add(analysis.best);
@@ -108,14 +126,14 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
       const tactical=emergencyAiIntents(view,beliefs,5).slice(0,2).map(toUci);
       const common=[...new Set([...proven,...candidateMoves,...tactical])]
         .filter(move=>positions.every(({position})=>position.legal.has(move))).slice(0,6);
-      if(!common.length) return fallback('No discovered candidate is legal in every representative world');
+      if(!common.length) return fallback('No discovered candidate is legal in every representative world','coverage');
       options.progress?.('search');
       const evaluations:Map<string,UciLine>[]=[];
       for(const [index,{position,state}] of positions.entries()) {
         const end=performance.now()+(finishAt-performance.now())/(positions.length-index);
-        if(end-performance.now()<45) return fallback('Stockfish cross-world allocation expired');
+        if(end-performance.now()<45) return fallback('Stockfish cross-world allocation expired','budget');
         const analysis=await engine.analyze(position,end,common,common.length);
-        if(!common.includes(analysis.best)) return fallback('Stockfish returned a move outside the constrained roots');
+        if(!common.includes(analysis.best)) return fallback('Stockfish returned a move outside the constrained roots','invalid-result');
         run.crossWorld++;
         nodes+=Math.max(0,...analysis.lines.map(line=>line.nodes));
         const map=new Map<string,UciLine>();
@@ -154,7 +172,7 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
         const loss=values.reduce((sum,value,i)=>sum+(value<-.9?weights[i]:0),0);
         return [{move, scores, depth, utility:.77*mean+.23*Math.min(...values)-.12*loss}];
       }).sort((a,b)=>b.utility-a.utility||b.depth-a.depth);
-      if(!ranking.length) return fallback('No constrained candidate received comparable scores in every world');
+      if(!ranking.length) return fallback('No constrained candidate received comparable scores in every world','coverage');
       const top=ranking[0];
       const selectedMove=positions[0].position.legal.get(top.move)!;
       run.used='stockfish19';
@@ -178,7 +196,8 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
       options.progress?.('finalizing',report);
       return report;
     } catch(error) {
-      return fallback(error instanceof Error?error.message:String(error));
+      const reason=error instanceof Error?error.message:String(error);
+      return fallback(reason,/initialization|startup|identity/.test(reason)?'initialization':/deadline/.test(reason)?'budget':'engine');
     }
   };
 }

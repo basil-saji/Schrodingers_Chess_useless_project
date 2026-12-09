@@ -213,7 +213,9 @@ export function App() {
       onIllegalMove={() => sound.play('illegal')}
       developerPanel={<>
         {backend==='stockfish19' && lastDecision && <p className="match-history" role="status">
-          {lastDecision.hardFailure?'AI worker interrupted · emergency move':
+          {lastDecision.diagnostics?.decisionPath==='tactical-fallback'||
+            lastDecision.diagnostics?.decisionPath==='legal-fallback'?'Referee · emergency move':
+            lastDecision.hardFailure?'AI worker interrupted · emergency move':
             lastSearch?.used==='stockfish19'?'Stockfish 19':
             lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}
         </p>}

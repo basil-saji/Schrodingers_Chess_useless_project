@@ -1,8 +1,8 @@
-import workerAsset from './vendor/stockfish-19-lite-single.js?url&no-inline';
-import wasmAsset from './vendor/stockfish-19-lite-single.wasm?url&no-inline';
+import workerAsset from './vendor/stockfish-19-schrodinger.js?url&no-inline';
+import wasmAsset from './vendor/stockfish-19-schrodinger.wasm?url&no-inline';
 import type {ResolvedPosition} from './position';
 
-export const stockfishVersion='Stockfish 19 · Stockfish.js 19.0.1 Lite single-thread';
+export const stockfishVersion='Stockfish 19 · Schrodinger-v1 · Stockfish.js 19.0.1 Lite single-thread';
 export type UciScore={kind:'cp'|'mate'; value:number};
 export type UciLine={score:UciScore; depth:number; nodes:number; pv:string[]};
 export type UciAnalysis={best:string; lines:UciLine[]; stopped:boolean};
@@ -49,7 +49,7 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
       const onMessage=(event:MessageEvent<unknown>)=>{
         if(typeof event.data!=='string') return;
         for(const line of event.data.split(/\r?\n/)) {
-          if(/^(?:critical error|error|exception|abort)/i.test(line)) {finish(new Error(line.slice(0,240)));return;}
+          if(/^(?:info string )?(?:critical error|error|exception|abort)/i.test(line)) {finish(new Error(line.slice(0,240)));return;}
           const result=handle(line.trim());
           if(result!==undefined) {finish(undefined,result);return;}
         }
@@ -83,10 +83,10 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
       worker=spawn();
       let version=false;
       await exchange(['uci'],line=>{
-        if(/^id name Stockfish 19(?:\s|$)/i.test(line)) version=true;
+        if(/^id name Stockfish 19\b.*\bSchrodinger-v1\b/i.test(line)) version=true;
         return line==='uciok'?true:undefined;
       },start+12_000);
-      if(!version) throw new Error('Stockfish 19 identity not observed');
+      if(!version) throw new Error('Stockfish 19 Schrodinger-v1 identity not observed');
       await exchange(['setoption name Hash value 16','isready'],line=>line==='readyok'?true:undefined,start+12_000);
       initializedMs=performance.now()-start;
       startupFailures=0;

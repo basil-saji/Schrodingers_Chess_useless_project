@@ -6,9 +6,10 @@ class Transport extends EventTarget {
   commands:string[]=[];
   terminated=false;
   stall=false;
+  identity='Stockfish 19 Lite WASM Schrodinger-v1';
   postMessage(command:string) {
     this.commands.push(command);
-    if(command==='uci') this.reply('id name Stockfish 19 Lite WASM\nuciok');
+    if(command==='uci') this.reply(`id name ${this.identity}\nuciok`);
     if(command==='isready') this.reply('readyok');
     if(command==='go perft 1') this.reply('e2e4: 1\nNodes searched: 1');
     if(command.startsWith('go movetime')&&!this.stall) {
@@ -32,6 +33,15 @@ it('drains sequential UCI searches on one engine after verification and perft',a
   expect(transport.commands.at(-1)).toMatch(/searchmoves e2e4$/);
   expect(starts).toBe(1);
   engine.retire();
+});
+
+it('rejects an ordinary Stockfish asset before it can receive a variant position',async()=>{
+  const transport=new Transport();
+  transport.identity='Stockfish 19 Lite WASM';
+  const engine=createUciEngine(()=>transport as unknown as Worker);
+  await expect(engine.ready(performance.now()+500)).rejects.toThrow('Schrodinger-v1 identity not observed');
+  expect(transport.terminated).toBe(true);
+  expect(transport.commands).toEqual(['uci']);
 });
 
 it('stops and retires a stalled engine, then ignores its reply during recovery',async()=>{

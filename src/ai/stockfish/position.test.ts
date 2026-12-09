@@ -21,7 +21,7 @@ describe('Stockfish referee adapter',()=>{
     const world=fixture([piece('white','king','e1'),piece('white','rook','h1'),
       piece('black','king','e8'),piece('black','rook','a8')]);
     const position=analyze(world);
-    expect(position.fen).toBe('r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1');
+    expect(position.fen).toBe('r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1 dp=0');
     expect(position.legal.has('e1g1')).toBe(true);
     const next=applyMove(world,position.legal.get('e1g1')!)!;
     expect(next.lastMove?.isCastling).toBe(true);
@@ -42,7 +42,7 @@ describe('Stockfish referee adapter',()=>{
     expect(fromUci('a7b8k')).toBeUndefined();
     const declined=play(play(fixture([piece('white','king','h1'),piece('white','pawn','e5',true),
       piece('black','king','h8'),piece('black','pawn','d7')],'black'),'d7d5'),'h1h2');
-    expect(analyze(declined).command).toMatch(/ w - d6 0 2 moves h1h2$/);
+    expect(analyze(declined).command).toMatch(/ w - d6 0 2 dp=0 moves h1h2$/);
   });
 
   it('replays reversible history and honors referee terminal results',()=>{
@@ -52,18 +52,19 @@ describe('Stockfish referee adapter',()=>{
     expect(analyze(state).command).toContain('moves a1b1 h8g8 b1a1 g8h8 a1b1 h8g8 b1a1');
     const draw=play(state,'g8h8');
     expect(draw.reason).toBe('Draw by Threefold Repetition');
-    expect(adaptWorld(draw)).toEqual({reason:'The referee has ended this position'});
+    expect(adaptWorld(draw)).toEqual({reason:'The referee has ended this position',terminal:true});
   });
 
-  it('rejects real variant divergences before sending FEN',()=>{
+  it('encodes back-rank pawns, spent double advances and royal captures',()=>{
     const kings=[piece('white','king','a1'),piece('black','king','h8')];
-    expect(adaptWorld(fixture([...kings,piece('white','pawn','b1')]))).toMatchObject({reason:expect.stringContaining('back rank')});
+    expect(analyze(fixture([...kings,piece('white','pawn','b1')])).legal.has('b1b2')).toBe(true);
     const moved=fixture([...kings,piece('white','pawn','b2',true)]);
     expect(applyMove(moved,fromUci('b2b4')!)).toBeNull();
-    expect(adaptWorld(moved)).toMatchObject({reason:expect.stringContaining('double-advance')});
+    expect(analyze(moved).fen).toMatch(/ dp=0$/);
+    expect(analyze(fixture([...kings,piece('white','pawn','b2')])).fen).toMatch(/ dp=200$/);
     const capture=fixture([...kings,piece('white','rook','h2')]);
     expect(play(capture,'h2h8').reason).toBe('King captured');
-    expect(adaptWorld(capture)).toMatchObject({reason:expect.stringContaining('capturable')});
+    expect(analyze(capture).legal.has('h2h8')).toBe(true);
   });
 });
 

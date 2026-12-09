@@ -1,4 +1,4 @@
-import {allLegalMoves, applyMove, inCheck, isInsufficientMaterial, positionHash, type GameState, type Move, type Piece, type Power, type Square} from '../../game/engine';
+import {allLegalMoves, applyMove, isInsufficientMaterial, positionHash, type GameState, type Move, type Piece, type Power, type Square} from '../../game/engine';
 
 const symbols: Record<Power,string> = {pawn:'p', knight:'n', bishop:'b', rook:'r', queen:'q', king:'k'};
 const promotions: Record<string,Power> = {q:'queen',r:'rook',b:'bishop',n:'knight'};
@@ -24,7 +24,7 @@ function rights(state:GameState) {
   }).join('') || '-';
 }
 
-function fen(state:GameState) {
+export function resolvedFen(state:GameState) {
   const board=new Map(state.pieces.map(piece=>[squareName(piece.square),piece]));
   const placement=Array.from({length:8},(_,row)=>Array.from({length:8},(_,col)=>{
     const piece=board.get(squareName({row,col}));
@@ -34,7 +34,14 @@ function fen(state:GameState) {
   const ep=state.enPassant?.target;
   const effective=ep&&allLegalMoves(state,state.turn).some(move=>same(move.to,ep)&&move.from.col!==ep.col&&
     board.get(squareName(move.from))?.power==='pawn');
-  return `${placement} ${state.turn[0]} ${rights(state)} ${effective?squareName(ep):'-'} ${state.halfMoveClock??0} ${state.moveNumber}`;
+  let double = 0n;
+  for (const piece of state.pieces) {
+    const {row,col} = piece.square;
+    if (piece.power === 'pawn' && !piece.hasMoved && row === (piece.side === 'white' ? 6 : 1)) {
+      double |= 1n << BigInt((7-row)*8+col);
+    }
+  }
+  return `${placement} ${state.turn[0]} ${rights(state)} ${effective?squareName(ep):'-'} ${state.halfMoveClock??0} ${state.moveNumber} dp=${double.toString(16)}`;
 }
 
 function incompatibility(state:GameState):string|undefined {
@@ -48,28 +55,21 @@ function incompatibility(state:GameState):string|undefined {
     if(count('pawn')>8 || (['knight','bishop','rook','queen'] as const).reduce((sum,power)=>
       sum+Math.max(0,count(power)-(power==='queen'?1:2)),0)>8-count('pawn')) return 'Unsupported material inventory';
   }
-  if(state.pieces.some(piece=>piece.power==='pawn'&&(piece.square.row===0||piece.square.row===7))) {
-    return 'Stockfish 19 rejects a Pawn-powered piece on a back rank';
-  }
-  if(state.pieces.some(piece=>piece.power==='pawn'&&piece.hasMoved&&piece.square.row===(piece.side==='white'?6:1))) {
-    return 'Stockfish cannot encode a moved pawn on its double-advance rank';
-  }
-  if(inCheck(state,state.turn==='white'?'black':'white')) return 'Stockfish 19 rejects a capturable opposing royal';
-  return undefined;
 }
 
 export type ResolvedPosition = {fen:string; command:string; legal:ReadonlyMap<string,Move>};
+type UnavailablePosition = {reason:string; terminal?:true};
 
 /** Keeps the reversible public suffix when the same castling rights can be reconstructed. */
-export function adaptWorld(world:GameState): ResolvedPosition | {reason:string} {
+export function adaptWorld(world:GameState): ResolvedPosition | UnavailablePosition {
   const reason=incompatibility(world);
-  if(reason) return {reason};
+  if(reason) return {reason,terminal:world.status!=='playing'?true:undefined};
   if((world.halfMoveClock??0)>=100||(world.positionCounts?.[positionHash(world)]??1)>=3||isInsufficientMaterial(world)) {
-    return {reason:'The resolved position reaches a referee draw'};
+    return {reason:'The resolved position reaches a referee draw',terminal:true};
   }
   const legal=new Map(allLegalMoves(world,world.turn).map(move=>[toUci(move), move]));
-  if(!legal.size) return {reason:'The referee has no legal root move'};
-  const currentFen=fen(world);
+  if(!legal.size) return {reason:'The referee has no legal root move',terminal:true};
+  const currentFen=resolvedFen(world);
   const suffix:Move[]=[];
   let anchor=world;
   const first=new Map<string,number>();
@@ -102,10 +102,10 @@ export function adaptWorld(world:GameState): ResolvedPosition | {reason:string} 
     if(!next) return {reason:'Resolved reversible history cannot be replayed'};
     replay=next;
   }
-  if(suffix.length&&fen(replay)!==currentFen) return {reason:'Resolved reversible history does not match the root'};
+  if(suffix.length&&resolvedFen(replay)!==currentFen) return {reason:'Resolved reversible history does not match the root'};
   const hash=positionHash(world);
   if((world.positionCounts?.[hash]??1)>(replay.positionCounts?.[hash]??1)) {
     return {reason:'The known repetition trail cannot be represented'};
   }
-  return {fen:currentFen,legal,command:`position fen ${fen(anchor)}${suffix.length?' moves '+suffix.map(toUci).join(' '):''}`};
+  return {fen:currentFen,legal,command:`position fen ${resolvedFen(anchor)}${suffix.length?' moves '+suffix.map(toUci).join(' '):''}`};
 }
