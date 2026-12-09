@@ -95,6 +95,11 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
             extra.push(`eligible roots ${diagnostic.eligibleRoots}; excluded incomplete/coverage/mate ${incomplete}/${legalityCoverage}/${mateRisk}`);
           }
           if(diagnostic.layers?.length) extra.push(`root layers depth:completed/allocated ${diagnostic.layers.map(layer=>`${layer.depth}:${layer.completed}/${layer.allocated}`).join(', ')}`);
+          if(diagnostic.usablePartialDepth) extra.push(`comparable partial layer depth ${diagnostic.usablePartialDepth}`);
+        }
+        if(report.terminalValidation) {
+          const validation=report.terminalValidation;
+          extra.push(`terminal validation ${validation.status}, ${validation.roots} roots, ${validation.ms.toFixed(1)} ms`);
         }
         if(report.interruptedStages?.length) extra.push(`interrupted ${report.interruptedStages.join(', ')}`);
         if(report.softOverrunMs) extra.push(`soft overrun ${report.softOverrunMs.toFixed(1)} ms`);

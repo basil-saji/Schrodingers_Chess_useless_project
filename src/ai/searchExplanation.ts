@@ -15,7 +15,9 @@ export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fall
     facts.push(index===0?'Top-ranked search move.':`Accepted candidate #${index+1} after earlier candidates failed rules validation.`);
     if(evidence?.forcedMatePlies) facts.push(`Forced win proved in ${evidence.forcedMatePlies} plies in the resolved position.`);
     else if(evidence?.sharedReplyScore!==undefined) facts.push('Scored a shared continuation across sampled positions with the same observed reply.');
-    else if(evidence?.searchedDepth) facts.push(`Search completed depth ${evidence.searchedDepth}.`);
+    else if(evidence?.searchedDepth) facts.push(evidence.searchedDepth===report.diagnostics?.usablePartialDepth?
+      `Compared fully evaluated candidates at depth ${evidence.searchedDepth} before the layer was interrupted.`:
+      `Search completed depth ${evidence.searchedDepth}.`);
     else if(report.source==='FORCED_LEGAL_MOVE') facts.push('Only legal move in the resolved position.');
     else if(report.source==='BUDGET_FALLBACK'||report.finalCandidateScores[index].worldEvidence?.some(world=>world.status==='not-screened'||world.status==='not-generated')) {
       facts.push('Decision deadline reached before screening completed.');
@@ -23,6 +25,7 @@ export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fall
     else facts.push('Ranked by the immediate safety pass.');
     if(evidence) {
       facts.push(`Rules-checked in ${evidence.coverage}/${report.sampledWorlds} sampled positions.`);
+      if(evidence.validation) facts.push(`Rechecked terminal or exchange assumptions in ${evidence.validation.representatives.length} additional sampled positions.`);
       if(evidence.tacticalExtensions) facts.push('Search extended a fork or a line attack.');
       if(evidence.draws) facts.push(`Immediate draw in ${evidence.draws} sampled positions.`);
       if(evidence.immediateMates) facts.push(`Allows an immediate forced loss in ${evidence.immediateMates} sampled positions.`);

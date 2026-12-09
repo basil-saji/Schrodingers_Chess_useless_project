@@ -30,6 +30,7 @@ const settings = isMainThread ? {
   rootPolicy:flag('root-policy',null),directed:process.argv.includes('--threat-directed'),
   terminalValidation:flag('terminal-validation',null),
   baselineExpectedThreat:process.argv.includes('--baseline-expected-threat'),
+  matchBeliefReuse:process.argv.includes('--match-belief-reuse'),
 } : workerData.settings;
 const load = source => import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
@@ -54,7 +55,7 @@ const elapsedCpu=start=>{
 };
 const options=(budget,random,posterior,advanced)=>({
   timeBudgetMs:budget,random,planning:advanced&&settings.ablation.has('planning')?false:undefined,
-  posterior:(advanced&&!settings.ablation.has('belief')||!advanced&&settings.baselineExpectedThreat)?posterior:undefined,
+  posterior:(advanced&&!settings.ablation.has('belief')||!advanced&&(settings.baselineExpectedThreat||settings.matchBeliefReuse))?posterior:undefined,
   rootSelection:advanced&&settings.ablation.has('root')?'full':undefined,
   quietChecks:advanced&&settings.ablation.has('quiescence')?false:undefined,
   fullLeafEvaluation:advanced&&settings.ablation.has('evaluation')?true:undefined,
@@ -204,7 +205,8 @@ if(!isMainThread) {
 } else for(const ref of settings.refs) for(const budget of settings.budgets) {
   const checkpoint=(game)=>JSON.stringify([engineId,references[game.ref],game.budget,game.seed,game.advancedSide,
     settings.plies,settings.reference,settings.quality,[...settings.ablation].sort(),settings.jobs,
-    settings.memoryCapped?settings.memoryMb:null,settings.rootPolicy,settings.directed,settings.terminalValidation,settings.baselineExpectedThreat]);
+    settings.memoryCapped?settings.memoryMb:null,settings.rootPolicy,settings.directed,settings.terminalValidation,settings.baselineExpectedThreat,
+    settings.matchBeliefReuse]);
   const saved=new Map(settings.resume&&existsSync(settings.resume)?readFileSync(settings.resume,'utf8').trim().split(/\r?\n/)
     .filter(Boolean).map(line=>{const row=JSON.parse(line);return [row.key,row.game];}):[]);
   const games=[];
@@ -236,5 +238,5 @@ if(!isMainThread) {
   if(settings.chosenTactics) result.tactics=await tactics(ref,budget);
   console.log(JSON.stringify({ref,baselineCommit:references[ref],engineHash:engineId,budget,workers:settings.jobs,ablation:[...settings.ablation],
     rootPolicy:settings.rootPolicy,threatDirected:settings.directed,terminalValidation:settings.terminalValidation,
-    baselineExpectedThreat:settings.baselineExpectedThreat,...result}));
+    baselineExpectedThreat:settings.baselineExpectedThreat,matchBeliefReuse:settings.matchBeliefReuse,...result}));
 }

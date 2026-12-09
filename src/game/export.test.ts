@@ -62,12 +62,16 @@ describe('game debug export', () => {
     const game=createGame(()=>0.3), view=toPublicState(game,game.turn);
     const report=await chooseAiMoveReport(view,createBeliefs(view,game.turn),{timeBudgetMs:0,diagnostics:true,random:()=>0.5});
     const handled={...report,ply:1,diagnostics:{...report.diagnostics,configuredBudgetMs:1800,effectiveBudgetMs:1750,
-      graceAllowanceMs:45,watchdogMs:1915,workerBuild:{commit:'ref-for-test',worker:'worker-for-test',engine:'engine-for-test'}}};
+      usablePartialDepth:2,graceAllowanceMs:45,watchdogMs:1915,
+      workerBuild:{commit:'ref-for-test',worker:'worker-for-test',engine:'engine-for-test'}},
+      terminalValidation:{status:'interrupted' as const,roots:2,ms:18}};
     const text=buildGameExport(forfeitGame(game,'black'),{humanSide:'white',aiSide:'black',
       telemetry:[handled,{...handled,ply:2,diagnostics:{configuredBudgetMs:1800,watchdogMs:1915}}]});
     expect(text).toContain('- Client build commit:');
     expect(text).toContain('worker build ref-for-test/worker-for-test (engine engine-for-test)');
     expect(text).toContain('budget configured/effective/grace/watchdog 1800/1750.0/45.0/1915 ms');
+    expect(text).toContain('comparable partial layer depth 2');
+    expect(text).toContain('terminal validation interrupted, 2 roots, 18.0 ms');
     expect(text).toContain('worker build unobserved');
   });
 

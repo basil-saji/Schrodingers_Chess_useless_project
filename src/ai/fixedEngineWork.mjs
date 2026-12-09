@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 
-const [reference='463e3eb',trials='5']=process.argv.slice(2);
-const baselineSource=execFileSync('git',['show',`${reference}:src/game/engine.ts`],{encoding:'utf8'});
-const activeSource=readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8');
+const [reference='463e3eb',trials='5',active='working']=process.argv.slice(2);
+const sourceFor=ref=>ref==='working'?readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8'):
+  execFileSync('git',['show',`${ref}:src/game/engine.ts`],{encoding:'utf8'});
+const baselineSource=sourceFor(reference), activeSource=sourceFor(active);
 const load=source=>import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
 }).outputText).toString('base64'));
@@ -52,7 +53,7 @@ function search(engine) {
   return {telemetry,scores};
 }
 
-const output={reference,baselineHash:hash(baselineSource),workingHash:hash(activeSource),node:process.version,positions:samples.length,rules:[],search:[]};
+const output={reference,active,baselineHash:hash(baselineSource),workingHash:hash(activeSource),node:process.version,positions:samples.length,rules:[],search:[]};
 const measure=(run,engine)=>{
   global.gc?.();
   const heap=process.memoryUsage().heapUsed, start=performance.now(), cpu=process.cpuUsage();

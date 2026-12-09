@@ -25,12 +25,24 @@ async function until(fn,label) {
 }
 async function run() {
   const portFile=join(profile,'DevToolsActivePort');
-  await until(()=>existsSync(portFile),'Chrome port');
-  const port=readFileSync(portFile,'utf8').split(/\r?\n/)[0];
+  const port=await until(()=>{
+    if(!existsSync(portFile)) return;
+    try {
+      const value=readFileSync(portFile,'utf8').split(/\r?\n/)[0];
+      return /^\d+$/.test(value)?value:undefined;
+    } catch(error) {
+      if(error.code!=='EBUSY'&&error.code!=='ENOENT') throw error;
+    }
+  },'Chrome port');
   const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
   const page=pages.find(target=>target.type==='page');
+  if(!page?.webSocketDebuggerUrl) throw Error('Chrome did not return a debuggable page');
   socket=new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Timed out opening the Chrome WebSocket')),5000);
+    socket.onopen=()=>{clearTimeout(timer);resolve();};
+    socket.onerror=event=>{clearTimeout(timer);reject(Error(event.message??'Chrome WebSocket failed to open'));};
+  });
   let id=0;
   const pending=new Map();
   const errors=[];
@@ -40,13 +52,21 @@ async function run() {
       errors.push(message.params.exceptionDetails.exception?.description??message.params.exceptionDetails.text);
     }
     if(message.id) {
-      pending.get(message.id)?.(message);
+      pending.get(message.id)?.resolve(message);
       pending.delete(message.id);
     }
   };
+  socket.onclose=event=>{
+    for(const {method,reject} of pending.values()) reject(Error(`Chrome WebSocket closed during ${method} (${event.code})`));
+    pending.clear();
+  };
   const rpc=async(method,params={})=>{
     const serial=++id;
-    const response=await new Promise(resolve=>{pending.set(serial,resolve);socket.send(JSON.stringify({id:serial,method,params}));});
+    const response=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{pending.delete(serial);reject(Error(`Chrome did not answer ${method}`));},6000);
+      pending.set(serial,{method,resolve:message=>{clearTimeout(timer);resolve(message);},reject:error=>{clearTimeout(timer);reject(error);}});
+      socket.send(JSON.stringify({id:serial,method,params}));
+    });
     if(response.error) throw Error(response.error.message);
     return response.result;
   };

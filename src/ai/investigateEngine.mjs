@@ -209,7 +209,7 @@ const rootVariants=option('policies',validation?'legacy,expected-threat,expected
 const seedSet=mode==='held-out'||mode==='terminal-holdout'?JSON.parse(readFileSync(new URL(
   mode==='terminal-holdout'?'./terminal-validation-holdout.json':'./root-policy-holdout.json',import.meta.url),'utf8')):undefined;
 const output={mode,budgets,ref:option('ref','working'),seed:Number(option('seed',47)),fixtures:[],heldOut:[]};
-if(validation) output.engineHash=createHash('sha256').update(srcFor(output.ref)).digest('hex');
+if(validation||mode==='root-policy'||mode==='held-out') output.engineHash=createHash('sha256').update(srcFor(output.ref)).digest('hex');
 const rounds=Number(option('repeats',1));
 const profile=new Session(), hits=new Map();
 const gc=[];
@@ -225,7 +225,8 @@ const isSelected=key=>selectedIds.includes('all')||selectedIds.includes(key);
 const isRootExperiment=mode==='root-policy'||mode==='held-out'||validation;
 const experimentOptions=(variant,seed,budget)=>({
   timeBudgetMs:budget,diagnostics:true,random:seedFor(seed),
-  experimentalRootPolicy:variant==='legacy'?undefined:variant.split('-')[0],threatDirected:variant.includes('-threat'),
+  experimentalRootPolicy:variant==='legacy'||variant==='production'?undefined:variant.split('-')[0],
+  threatDirected:variant==='production'?undefined:variant.includes('-threat'),
   experimentalTerminalValidation:variant.endsWith('-challenge')?'challenge':variant.endsWith('-representative')?'representative':undefined,
 });
 
@@ -262,7 +263,8 @@ function rootDecision(core,item,side,applied,report,startCpu,startHeap,wall) {
   const chosen=report.finalCandidateScores.find(candidate=>moveLabel(candidate.move)===moveLabel(accepted?.lastMove));
   return {selected:moveLabel(accepted?.lastMove),fallback:applied?.fallback??true,
     cpu:(cpu.user+cpu.system)/1000,heapDelta,wall,main:report.nodes,q:report.quiescenceNodes,mate:report.mateNodes,
-    depth:report.completedDepth,layers:report.diagnostics?.layers,worlds:[report.sampledWorlds,report.distinctWorlds,report.deeplySearchedWorlds],
+    depth:report.completedDepth,attemptedDepth:report.attemptedDepth,usablePartialDepth:report.diagnostics?.usablePartialDepth,
+    layers:report.diagnostics?.layers,worlds:[report.sampledWorlds,report.distinctWorlds,report.deeplySearchedWorlds],
     source:report.source,root:scoreCandidate(chosen),sampledImmediateClaim:chosen?.perWorld.includes(999999)??false,
     validation:report.terminalValidation,
     referee:referee(core,item.before,accepted,side)};
