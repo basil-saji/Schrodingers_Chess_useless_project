@@ -37,6 +37,7 @@ export function createGame(random:RandomSource=secureRandom):GameState{
 const squareIndex=(square:Square)=>square.row*8+square.col;
 const squares=Array.from({length:64},(_,index)=>Object.freeze({row:index>>3,col:index&7}));
 const steps=[...orthogonals,...diagonals];
+const kingDirections=[4,5,6,7,0,1,2,3];
 const knightSteps=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
 const knightTargets=squares.map(square=>knightSteps.map(([row,col])=>({row:square.row+row,col:square.col+col})).filter(inside).map(squareIndex));
 const rays=squares.map(square=>steps.map(step=>{
@@ -87,11 +88,11 @@ export function positionHash(state:GameState):string {
   const ep=effectiveEnPassant(state);
   return `v2:${state.turn[0]}${effectiveRights(state)}|${ep?squareIndex(ep):'-'}|${positionSummary(state).placement}`;
 }
-function ray(state:GameState,piece:Piece,start:number,end:number){
-  const result:Square[]=[], board=boardIndex(state).occupants, lines=rays[squareIndex(piece.square)];
+function ray(state:GameState,piece:Piece,start:number,end:number,capturesOnly=false,result:Square[]=[]){
+  const board=boardIndex(state).occupants, lines=rays[squareIndex(piece.square)];
   for(let direction=start;direction<end;direction++) for(const index of lines[direction]) {
     const target=board[index];
-    if(!target||target.side!==piece.side) result.push(squares[index]);
+    if(target?target.side!==piece.side:!capturesOnly) result.push(squares[index]);
     if(target) break;
   }
   return result;
@@ -111,25 +112,44 @@ function canCastle(state:GameState,piece:Piece,target:Square){
 }
 function enPassantTarget(state:GameState,piece:Piece,target:Square){
   const ep=state.enPassant;
-  return piece.power==='pawn'&&!!ep&&same(ep.target,target)&&Math.abs(target.col-piece.square.col)===1&&target.row===piece.square.row+direction(piece.side)&&!!at(state,ep.captureSquare)&&at(state,ep.captureSquare)!.id===ep.pawnId&&at(state,ep.captureSquare)!.side!==piece.side&&at(state,ep.captureSquare)!.power==='pawn';
+  if(piece.power!=='pawn'||!ep||!same(ep.target,target)||Math.abs(target.col-piece.square.col)!==1||
+    target.row!==piece.square.row+direction(piece.side)) return false;
+  const captured=at(state,ep.captureSquare);
+  return captured?.id===ep.pawnId&&captured.side!==piece.side&&captured.power==='pawn';
 }
-function pseudo(state:GameState,piece:Piece){
+function pseudo(state:GameState,piece:Piece,capturesOnly=false){
   const {row,col}=piece.square;
-  if(piece.power==='bishop')return ray(state,piece,4,8);
-  if(piece.power==='rook')return ray(state,piece,0,4);
-  if(piece.power==='queen')return [...ray(state,piece,4,8),...ray(state,piece,0,4)];
+  if(piece.power==='bishop')return ray(state,piece,4,8,capturesOnly);
+  if(piece.power==='rook')return ray(state,piece,0,4,capturesOnly);
+  if(piece.power==='queen')return ray(state,piece,0,4,capturesOnly,ray(state,piece,4,8,capturesOnly));
   if(piece.power==='king'){
-    const result=[...diagonals,...orthogonals].map(delta=>({row:row+delta.row,col:col+delta.col})).filter(inside).filter(square=>{const target=at(state,square);return !target||target.side!==piece.side;});
-    [2,-2].forEach(offset=>{const target={row,col:col+offset};if(canCastle(state,piece,target))result.push(target);});
+    const result:Square[]=[];
+    const board=boardIndex(state).occupants, lines=rays[squareIndex(piece.square)];
+    // Match the move ordering of the full generator.
+    for(const dir of kingDirections) {
+      const index=lines[dir][0];
+      if(index===undefined) continue;
+      const target=board[index];
+      if(target?target.side!==piece.side:!capturesOnly) result.push(squares[index]);
+    }
+    if(!capturesOnly&&col===4&&row===rank(piece.side)) for(const offset of [2,-2]) {
+      const target=squares[row*8+col+offset];
+      if(canCastle(state,piece,target)) result.push(target);
+    }
     return result;
   }
   if(piece.power==='knight'){
     const board=boardIndex(state).occupants;
-    return knightTargets[squareIndex(piece.square)].filter(index=>board[index]?.side!==piece.side).map(index=>squares[index]);
+    const result:Square[]=[];
+    for(const index of knightTargets[squareIndex(piece.square)]) {
+      const target=board[index];
+      if(target?target.side!==piece.side:!capturesOnly) result.push(squares[index]);
+    }
+    return result;
   }
   const result:Square[]=[];const dir=direction(piece.side);
   [-1,1].forEach(delta=>{const square={row:row+dir,col:col+delta};const target=inside(square)?at(state,square):undefined;if(inside(square)&&((target&&target.side!==piece.side)||enPassantTarget(state,piece,square)))result.push(square);});
-  const one={row:row+dir,col};if(inside(one)&&!at(state,one)){result.push(one);const two={row:row+2*dir,col};const start=piece.side==='white'?6:1;if(!piece.hasMoved&&row===start&&inside(two)&&!at(state,two))result.push(two);}
+  const one={row:row+dir,col};if((!capturesOnly||one.row===rank(other(piece.side)))&&inside(one)&&!at(state,one)){result.push(one);const two={row:row+2*dir,col};const start=piece.side==='white'?6:1;if(!piece.hasMoved&&row===start&&inside(two)&&!at(state,two))result.push(two);}
   return result;
 }
 function attacksFrom(state:GameState,piece:Piece,square:Square):boolean {
@@ -141,9 +161,8 @@ function attacksFrom(state:GameState,piece:Piece,square:Square):boolean {
     if(piece.power==='king') return distance===1;
     const diagonal=Math.abs(dr)===Math.abs(dc), straight=dr===0||dc===0;
     if(!diagonal&&!straight||piece.power==='bishop'&&!diagonal||piece.power==='rook'&&!straight) return false;
-    for(let step=1;step<distance;step++){
-      if(at(state,{row:piece.square.row+step*Math.sign(dr),col:piece.square.col+step*Math.sign(dc)})) return false;
-    }
+    const board=boardIndex(state).occupants, origin=squareIndex(piece.square), stride=8*Math.sign(dr)+Math.sign(dc);
+    for(let step=1;step<distance;step++) if(board[origin+step*stride]) return false;
     return true;
 }
 function attackedOn(board:BoardIndex,square:Square,by:Side):boolean {
@@ -175,7 +194,7 @@ export function isAttacked(state:GameState,square:Square,by:Side){
   return inside(square)&&attackedOn(boardIndex(state),square,by);
 }
 export function royal(state:GameState,side:Side){return boardIndex(state)[side];}
-export function inCheck(state:GameState,side:Side){const king=royal(state,side);return !!king&&isAttacked(state,king.square,other(side));}
+export function inCheck(state:GameState,side:Side){const board=boardIndex(state),king=board[side];return !!king&&attackedOn(board,king.square,other(side));}
 function doublePawn(piece:Piece,to:Square){return piece.power==='pawn'&&piece.square.col===to.col&&Math.abs(piece.square.row-to.row)===2;}
 function enPassantAfter(piece:Piece,to:Square):EnPassantState|undefined {
   return doublePawn(piece,to)?{target:{row:(piece.square.row+to.row)/2,col:to.col},captureSquare:{...to},pawnId:piece.id}:undefined;
@@ -193,7 +212,8 @@ function simulatePieces(state:GameState,piece:Piece,to:Square,promotion?:Power):
     else pieces.push(candidate);
   }
   const before=boardIndex(state);
-  const after={...before,occupants:before.occupants.slice(),summary:before.summary&&{...before.summary}};
+  const after:BoardIndex={occupants:before.occupants.slice(),white:before.white,black:before.black,
+    summary:before.summary&&{...before.summary}};
   const captured=ep?at(state,state.enPassant!.captureSquare):capturedId?at(state,to):undefined;
   const edit=(unit:Piece,sign:number)=>{
     after.occupants[squareIndex(unit.square)]=sign>0?unit:undefined;
@@ -250,9 +270,24 @@ function moveChoices(piece:Piece,to:Square):Move[] {
     ?promotionPowers.map(promotion=>({...move,promotion})): [move];
 }
 export function allLegalMoves(state:GameState,side:Side):Move[] {
-  return state.pieces.filter(piece=>piece.side===side).flatMap(piece=>legalMoves(state,piece).flatMap(to=>moveChoices(piece,to)));
+  const moves:Move[]=[];
+  for(const piece of state.pieces) if(piece.side===side) for(const to of pseudo(state,piece)) {
+    if(!keepsKingSafe(state,piece,to)) continue;
+    if(piece.power==='pawn'&&to.row===rank(other(piece.side))) {
+      for(const promotion of promotionPowers) moves.push({from:piece.square,to,promotion});
+    } else moves.push({from:piece.square,to});
+  }
+  return moves;
 }
-function updateCastling(rights:CastlingRights,piece:Piece,captured?:Piece){const next:CastlingRights={white:{...rights.white},black:{...rights.black}};if(piece.power==='king'){next[piece.side].kingSide=false;next[piece.side].queenSide=false;}if(piece.power==='rook'&&piece.square.row===rank(piece.side)){if(piece.square.col===7)next[piece.side].kingSide=false;if(piece.square.col===0)next[piece.side].queenSide=false;}if(captured?.power==='rook'&&captured.square.row===rank(captured.side)){if(captured.square.col===7)next[captured.side].kingSide=false;if(captured.square.col===0)next[captured.side].queenSide=false;}return next;}
+function revokeCastling(rights:CastlingRights,unit:Piece,captured=false):CastlingRights {
+  const current=rights[unit.side];
+  if(!current.kingSide&&!current.queenSide) return rights;
+  if(unit.power==='king'&&!captured) return {...rights,[unit.side]:{kingSide:false,queenSide:false}};
+  if(unit.power!=='rook'||unit.square.row!==rank(unit.side)) return rights;
+  if(unit.square.col===7&&current.kingSide) return {...rights,[unit.side]:{...current,kingSide:false}};
+  if(unit.square.col===0&&current.queenSide) return {...rights,[unit.side]:{...current,queenSide:false}};
+  return rights;
+}
 export function isInsufficientMaterial(state:GameState):boolean{const active=state.pieces; if(active.length===2)return active.every(piece=>piece.power==='king'); if(active.length!==3)return false; const nonKings=active.filter(piece=>piece.power!=='king'); return active.filter(piece=>piece.power==='king').length===2&&nonKings.length===1&&(nonKings[0].power==='bishop'||nonKings[0].power==='knight');}
 export function applyMove(state:GameState,move:Move):GameState|null{
   const firstHash=Object.keys(state.positionCounts??{})[0];
@@ -272,23 +307,38 @@ function applyGeneratedMove(state:GameState,move:Move,piece=at(state,move.from)!
   const ep=enPassantTarget(state,piece,move.to), captured=ep?at(state,state.enPassant!.captureSquare):at(state,move.to);const promotionRank=piece.power==='pawn'&&(move.to.row===0||move.to.row===7);const promotion=promotionRank?(move.promotion??'queen'):undefined;
   if(promotion&&!promotionPowers.some(power=>power===promotion))return null;
   const pieces=simulatePieces(state,piece,move.to,promotion), nextTurn=other(state.turn);
-  const nextCastling=updateCastling(state.castling,piece,captured), nextEnPassant=enPassantAfter(piece,move.to);
-  const recorded={...move,promotion,pieceId:piece.id,capturedPieceId:captured?.id,isCastling:castleTarget(piece,move.to),isEnPassant:!!ep}, halfMoveClock=piece.power==='pawn'||!!captured?0:(state.halfMoveClock??0)+1;
-  const future={...state,pieces,turn:nextTurn,castling:nextCastling,enPassant:nextEnPassant,halfMoveClock};
+  const ownRights=revokeCastling(state.castling,piece), halfMoveClock=piece.power==='pawn'||!!captured?0:(state.halfMoveClock??0)+1;
+  const nextCastling=captured?revokeCastling(ownRights,captured,true):ownRights;
+  const future:GameState={...state,pieces,turn:nextTurn,castling:nextCastling,enPassant:enPassantAfter(piece,move.to),halfMoveClock};
   const previousCounts=halfMoveClock===0?{}:state.positionCounts??{[positionHash(state)]:1};
   const nextHash=positionHash(future);
   const previousHash=Object.keys(previousCounts)[0];
   const v1Hash=previousHash&&!previousHash.startsWith('v2:')?
     `${future.turn[0]}${rightsMask(future.castling)}|${future.enPassant?`${squareIndex(future.enPassant.target)}:${future.enPassant.pawnId}`:'-'}|${positionSummary(future).placement}`:undefined;
   const legacyCount=v1Hash?(previousCounts[v1Hash]??previousCounts[legacyPositionHash(future)]):undefined;
-  const positionCounts={...previousCounts,[nextHash]:(previousCounts[nextHash]??legacyCount??0)+1};
-  const promotionsCount = state.promotionsCount ?? {white:0,black:0};
-  const history=recordHistory?[...state.history,recorded]:state.history;
-  if(captured?.power==='king') return {...future,lastMove:recorded,history,positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status:'over',winner:state.turn,reason:'King captured'};
+  const occurrences=(previousCounts[nextHash]??legacyCount??0)+1;
+  future.positionCounts={...previousCounts,[nextHash]:occurrences};
+  if(recordHistory) {
+    const recorded={...move,promotion,pieceId:piece.id,capturedPieceId:captured?.id,
+      isCastling:castleTarget(piece,move.to),isEnPassant:!!ep};
+    future.lastMove=recorded;
+    future.history=[...state.history,recorded];
+    future.moveNumber=state.moveNumber+Number(state.turn==='black');
+    const counts=state.promotionsCount??{white:0,black:0};
+    future.promotionsCount=promotion?{...counts,[state.turn]:counts[state.turn]+1}:counts;
+  }
+  if(captured?.power==='king') {
+    future.status='over'; future.winner=state.turn; future.reason='King captured';
+    return future;
+  }
   const canMove=hasLegalMove(future);
-  const checkmate=!canMove&&inCheck(future,nextTurn); const insufficient=isInsufficientMaterial(future); const automaticDraw=!checkmate&&!insufficient&&(halfMoveClock>=100||positionCounts[nextHash]>=3); const status=canMove&&!automaticDraw&&!insufficient?'playing':'over';
-  const reason=checkmate?'Checkmate':insufficient?'Draw by Insufficient Material':automaticDraw?(halfMoveClock>=100?'Draw by 50-Move Rule':'Draw by Threefold Repetition'):status==='over'?'Stalemate':undefined;
-  return {...future,lastMove:recorded,history,positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status,winner:checkmate?state.turn:undefined,reason};
+  const checkmate=!canMove&&inCheck(future,nextTurn), insufficient=isInsufficientMaterial(future);
+  const automaticDraw=!checkmate&&!insufficient&&(halfMoveClock>=100||occurrences>=3);
+  future.status=canMove&&!automaticDraw&&!insufficient?'playing':'over';
+  future.winner=checkmate?state.turn:undefined;
+  future.reason=checkmate?'Checkmate':insufficient?'Draw by Insufficient Material':automaticDraw?
+    (halfMoveClock>=100?'Draw by 50-Move Rule':'Draw by Threefold Repetition'):future.status==='over'?'Stalemate':undefined;
+  return future;
 }
 
 /** Search adjudicates from the position trail; only the public root needs a move transcript. */
@@ -422,7 +472,7 @@ export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState,
     const candidates=next[moved.id] ?? allPowers;
     const compatible=allPowers.filter(power=>movementShape(power,move.from,move.to,previous,moved.side)
       &&(power!=='pawn'||(move.promotion||move.to.row!==rank(other(moved.side)))
-        &&(move.isEnPassant||previous.enPassant?.target===undefined||!same(move.to,previous.enPassant.target)||move.from.col===move.to.col)));
+        &&(power!=='pawn'||move.isEnPassant||!previous.enPassant||!same(move.to,previous.enPassant.target)||move.from.col===move.to.col)));
     const observed=candidates.filter(power=>compatible.includes(power));
     next[moved.id]=observed.length?observed:compatible;
     const oldDistribution=probabilities[moved.id];
@@ -442,13 +492,41 @@ export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState,
     }
     if(move.promotion){next[moved.id]=[move.promotion]; probabilities[moved.id]={[move.promotion]:1};}
   }
+  const observer=previousBeliefs.observer;
+  if(current.ownKingInCheck!==undefined) {
+    const board=worldFromPublic(current);
+    const ownRoyal=current.pieces.find(piece=>piece.side===observer&&piece.power==='king');
+    if(ownRoyal) {
+      const threats=board.pieces.filter(piece=>piece.side!==observer).map(piece=>{
+        const available=next[piece.id]??allPowers;
+        const checking=available.filter(power=>attacksFrom(board,{...piece,power},ownRoyal.square));
+        return {id:piece.id,available,checking};
+      }).filter(entry=>entry.checking.length);
+      for(const {id,available,checking} of threats) {
+        const supported=current.ownKingInCheck?(threats.length===1?checking:available):
+          available.filter(power=>!checking.includes(power));
+        if(!supported.length||supported.length===available.length) continue;
+        next[id]=supported;
+        probabilities[id]=normaliseDistribution(Object.fromEntries(supported.map(power=>
+          [power,probabilities[id]?.[power]??standardCapacity[power]])));
+      }
+    }
+  }
   const promoted=new Set(current.history.flatMap(item=>item.promotion&&item.pieceId?[item.pieceId]:[]));
   const roster=Object.entries(next).map(([id,powers])=>({id,powers:promoted.has(id)?['pawn' as const]:powers}));
   if(roster.length===16&&fitsDistribution(roster)) {
+    const supportedByMask=new Map<number,Power[]>();
     for(const unit of roster) {
       if(promoted.has(unit.id)||unit.powers.length===1) continue;
-      next[unit.id]=unit.powers.filter(power=>fitsDistribution(roster,unit.id,power));
-      probabilities[unit.id]=normaliseDistribution(Object.fromEntries(next[unit.id].map(power=>
+      // Identical initial-power constraints are interchangeable in the roster matching.
+      const mask=unit.powers.reduce((bits,power)=>bits|(1<<powerIndex[power]),0);
+      let supported=supportedByMask.get(mask);
+      if(!supported) {
+        supported=unit.powers.filter(power=>fitsDistribution(roster,unit.id,power));
+        supportedByMask.set(mask,supported);
+      }
+      next[unit.id]=supported;
+      probabilities[unit.id]=normaliseDistribution(Object.fromEntries(supported.map(power=>
         [power,probabilities[unit.id]?.[power]??standardCapacity[power]])));
     }
   }
@@ -654,7 +732,18 @@ const pstEnd:Record<Power,number[]>=Object.fromEntries((['pawn','knight','bishop
 const phaseWeight:Record<Power,number>={pawn:0,knight:1,bishop:1,rook:2,queen:4,king:0};
 function gamePhase(state:GameState){return Math.min(1,positionSummary(state).phase/24);}
 function mobilityScore(state:GameState,side:Side){const weights:Record<Power,number>={pawn:1,knight:2,bishop:3,rook:3,queen:4,king:1};return state.pieces.filter(piece=>piece.side===side).reduce((sum,piece)=>sum+pseudo(state,piece).length*weights[piece.power],0);}
-function kingSafety(state:GameState,side:Side,phase:number){const king=royal(state,side);if(!king)return 0;const direction=side==='white'?-1:1;let shield=0;for(let offset=-1;offset<=1;offset+=1){const square={row:king.square.row+direction,col:king.square.col+offset};if(state.pieces.some(piece=>piece.side===side&&piece.power==='pawn'&&same(piece.square,square)))shield+=8;}return shield*phase;}
+function kingSafety(state:GameState,side:Side,phase:number){
+  const board=boardIndex(state), king=board[side];
+  if(!king) return 0;
+  const row=king.square.row+direction(side);
+  if(row<0||row>7) return 0;
+  let shield=0;
+  for(let col=Math.max(0,king.square.col-1);col<=Math.min(7,king.square.col+1);col++) {
+    const piece=board.occupants[row*8+col];
+    if(piece?.side===side&&piece.power==='pawn') shield+=8;
+  }
+  return shield*phase;
+}
 
 const centerDistance=(square:Square)=>Math.max(Math.abs(3.5-square.row),Math.abs(3.5-square.col));
 const chebyshev=(a:Square,b:Square)=>Math.max(Math.abs(a.row-b.row),Math.abs(a.col-b.col));
@@ -886,12 +975,16 @@ function quiescence(state:GameState,alpha:number,beta:number,aiSide:Side,depthGu
   }
   // Prioritise captures of high-value / infiltrating pieces and checks; when in check, every legal escape is a candidate
   const noisy:Move[]=[];
+  const capturesOnly=!evading&&(context?.quietChecks===false||depthGuard!==QUIESCENCE_DEPTH||state.pieces.length>12);
   for(const piece of state.pieces) {
     if(piece.side!==state.turn) continue;
-    for(const to of pseudo(state,piece)) {
-      const tactical=evading||at(state,to)||enPassantTarget(state,piece,to)||piece.power==='pawn'&&to.row===rank(other(piece.side));
-      if(!tactical&&(context?.quietChecks===false||depthGuard!==QUIESCENCE_DEPTH||state.pieces.length>12||!attackedAfter(state,piece,to,other(piece.side)))) continue;
-      if(keepsKingSafe(state,piece,to)) noisy.push(...moveChoices(piece,to));
+    for(const to of pseudo(state,piece,capturesOnly)) {
+      const promotion=piece.power==='pawn'&&to.row===rank(other(piece.side));
+      if(!capturesOnly&&!evading&&!promotion&&!at(state,to)&&!enPassantTarget(state,piece,to)&&
+        !attackedAfter(state,piece,to,other(piece.side))) continue;
+      if(!keepsKingSafe(state,piece,to)) continue;
+      if(promotion) for(const power of promotionPowers) noisy.push({from:piece.square,to,promotion:power});
+      else noisy.push({from:piece.square,to});
     }
   }
   const noisyMoves=noisy
@@ -932,9 +1025,11 @@ function moveOrderValue(state:GameState,move:Move,context?:SearchContext,ply=0):
       if(after<before) score+=180*(before-after);
     }
   }
-  const id=moveKey(move);
-  if(context?.killers.get(ply)?.includes(id)) score+=4500;
-  score+=context?.history.get(id)??0;
+  if(context) {
+    const id=moveKey(move);
+    if(context.killers.get(ply)?.includes(id)) score+=4500;
+    score+=context.history.get(id)??0;
+  }
   return score;
 }
 function positionKey(state:GameState,extension:number,context:SearchContext){
@@ -953,10 +1048,14 @@ function createsTacticalThreat(before:GameState,after:GameState,move:Move):boole
   const former=at(before,move.from)!;
   if(attacked.length>=2&&attacked.some(target=>!attacksFrom(before,former,target.square))) return true;
   if(piece.power==='knight') return false;
+  const board=boardIndex(after).occupants;
   return attacked.some(front=>{
-    const behind={...after,pieces:after.pieces.filter(target=>target.id!==front.id)};
-    return targets.some(target=>target.id!==front.id&&attacksFrom(behind,piece,target.square)
-      &&!attacksFrom(after,piece,target.square));
+    const dr=Math.sign(front.square.row-piece.square.row), dc=Math.sign(front.square.col-piece.square.col);
+    for(let row=front.square.row+dr,col=front.square.col+dc;row>=0&&row<8&&col>=0&&col<8;row+=dr,col+=dc) {
+      const target=board[row*8+col];
+      if(target) return target.side!==piece.side&&value[target.power]>=value.knight;
+    }
+    return false;
   });
 }
 

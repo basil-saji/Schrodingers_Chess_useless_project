@@ -409,15 +409,37 @@ describe('advanced search regressions', () => {
   });
 
   it('keeps poor play soft but excludes a pawn when the observed back-rank move did not promote', () => {
-    const game=state([piece('bk','black','king',0,7),piece('wk','white','king',7,0),
-      piece('wr','white','rook',1,4,'pawn'),piece('wb','white','bishop',5,2)]);
+    const game=state([piece('bk','black','king',0,7),piece('wk','white','king',6,0),
+      piece('wr','white','rook',1,4,'pawn'),piece('wb','white','bishop',4,2)]);
     const view=toPublicState(game,'black');
     const start=createBeliefs(view,'black');
     const next=applyMove(game,move('e7','e8'))!;
     const valid=updateBeliefs(start,view,toPublicState(next,'black'));
-    expect(valid.wr).toEqual(['rook','queen','king']);
+    expect(valid.wr).toEqual(['rook','queen']);
     expect(valid.probabilities?.wr?.rook).toBeGreaterThan(0);
     expect(valid.probabilities?.wr?.queen).toBeGreaterThan(0);
+  });
+
+  it('uses the announced absence of check to rule out an unmoved slider power', () => {
+    const game=state([piece('bk','black','king',0,7),piece('wk','white','king',7,0),
+      piece('hidden','white','bishop',3,7,'rook'),piece('pawn','white','pawn',6,1)]);
+    const previous=toPublicState(game,'black');
+    const current=toPublicState(applyMove(game,move('b2','b3'))!,'black');
+    expect(current.ownKingInCheck).toBe(false);
+    const beliefs=updateBeliefs(createBeliefs(previous,'black'),previous,current);
+    expect(beliefs.hidden).toEqual(['pawn','knight','bishop','king']);
+    expect(sampledWorlds(current,beliefs,3,seeded(15)).every(world=>!inCheck(world,'black'))).toBe(true);
+  });
+
+  it('accepts a slider landing on an en passant square without taking the pawn', () => {
+    const game=state([piece('wk','white','king',7,7),piece('bk','black','king',0,7),
+      piece('wp','white','pawn',6,3),piece('bb','black','bishop',3,1)]);
+    const afterDouble=applyMove(game,move('d2','d4'))!;
+    const afterSlider=applyMove(afterDouble,move('b5','d3'))!;
+    expect(afterSlider.lastMove?.isEnPassant).toBe(false);
+    const previous=toPublicState(afterDouble,'white');
+    const beliefs=updateBeliefs(createBeliefs(previous,'white'),previous,toPublicState(afterSlider,'white'));
+    expect(beliefs.bb).toEqual(['bishop','queen']);
   });
 
   it('reuses compatible particles through a promotion and excludes inventory conflicts with known captures', () => {
