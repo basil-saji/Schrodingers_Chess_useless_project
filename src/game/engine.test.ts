@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyMove,
   allLegalMoves,
@@ -164,7 +164,7 @@ describe('advanced search regressions', () => {
       piece('wk','white','king',5,0)],'black');
     const promotion=move('b2','b1');
     expect(applyMove(game,{...promotion,promotion:'queen'})?.reason).toBe('Stalemate');
-    const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:65,random:seeded(42)});
+    const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:0,random:seeded(42)});
     const branches=report.finalCandidateScores.filter(({move:m})=>moveKey({...m,promotion:undefined})===moveKey(promotion));
     expect(new Set(branches.map(({move:m})=>m.promotion))).toEqual(new Set(['queen','rook','bishop','knight']));
     expect(report.selectedMove).toEqual({...promotion,promotion:'rook'});
@@ -312,6 +312,124 @@ describe('advanced search regressions', () => {
     expect(report.source).toBeDefined();
     expect(report.attemptedDepth).toBeGreaterThanOrEqual(report.completedDepth);
     if(report.selectedMove) expect(applyMove(game,report.selectedMove)).toBeTruthy();
+  });
+
+  it('records unscreened worlds as unknown instead of assigning a chess score', async () => {
+    const game=state([piece('bk','black','king',0,7),piece('br','black','rook',2,4),
+      piece('wk','white','king',7,0),piece('wr','white','rook',5,2)],'black');
+    let time=0;
+    const clock=vi.spyOn(performance,'now').mockImplementation(()=>++time);
+    try {
+      const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:9,random:seeded(43)});
+      const pending=report.finalCandidateScores.find(candidate=>candidate.worldEvidence?.some(world=>world.status==='not-screened'));
+      expect(pending?.average).toBeNull();
+      expect(pending?.perWorld).toEqual([]);
+      expect(report.timedOut).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('counts repetition across an uncapturable en passant marker', () => {
+    let game=state([piece('bk','black','king',0,7),piece('bp','black','pawn',1,4),
+      piece('wk','white','king',7,0),piece('br','black','rook',0,2)],'black');
+    game=applyMove(game,move('e7','e5'))!;
+    expect(game.enPassant).toBeDefined();
+    expect(positionHash(game)).toBe(positionHash({...game,enPassant:undefined}));
+    const cycle=[move('a1','a2'),move('h8','h7'),move('a2','a1'),move('h7','h8')];
+    for(const intent of [...cycle,...cycle.slice(0,3)]) game=applyMove(game,intent)!;
+    const [world]=sampledWorlds(toPublicState(game,'black'),exact(game),1,seeded(1));
+    expect(applyMove(world,cycle[3])?.reason).toBe('Draw by Threefold Repetition');
+    expect(applyMove(game,cycle[3])?.reason).toBe('Draw by Threefold Repetition');
+  });
+
+  it('identifies legal en passant and effective castling rights without incidental move flags', () => {
+    const game=state([piece('bk','black','king',0,7),piece('bp','black','pawn',3,4),
+      piece('wk','white','king',7,4),piece('wp','white','pawn',3,3),piece('wr','white','rook',7,7)]);
+    const ep={target:sq('e6'),captureSquare:sq('e5'),pawnId:'bp'};
+    const pinned={...game,pieces:[...game.pieces.map(unit=>unit.id==='wk'?{...unit,square:sq('d1')}:unit),
+      piece('br','black','rook',0,3)]};
+    expect(positionHash({...pinned,enPassant:ep})).toBe(positionHash(pinned));
+    expect(positionHash({...game,enPassant:ep})).not.toBe(positionHash(game));
+    const blocked={...game,pieces:[...game.pieces,piece('wn','white','knight',7,6)]};
+    const movedKnight={...blocked,pieces:blocked.pieces.map(unit=>unit.id==='wn'?{...unit,hasMoved:true}:unit)};
+    expect(positionHash(blocked)).toBe(positionHash(movedKnight));
+    expect(zobristHash(blocked)).toBe(zobristHash(movedKnight));
+    const movedRook={...blocked,pieces:blocked.pieces.map(unit=>unit.id==='wr'?{...unit,hasMoved:true}:unit)};
+    expect(positionHash(movedRook)).not.toBe(positionHash(blocked));
+    expect(zobristHash(movedRook)).not.toBe(zobristHash(blocked));
+  });
+
+  it('keeps poor play soft but excludes a pawn when the observed back-rank move did not promote', () => {
+    const game=state([piece('bk','black','king',0,7),piece('wk','white','king',7,0),
+      piece('wr','white','rook',1,4,'pawn'),piece('wb','white','bishop',5,2)]);
+    const view=toPublicState(game,'black');
+    const start=createBeliefs(view,'black');
+    const next=applyMove(game,move('e7','e8'))!;
+    const valid=updateBeliefs(start,view,toPublicState(next,'black'));
+    expect(valid.wr).toEqual(['rook','queen','king']);
+    expect(valid.probabilities?.wr?.rook).toBeGreaterThan(0);
+    expect(valid.probabilities?.wr?.queen).toBeGreaterThan(0);
+  });
+
+  it('reuses compatible particles through a promotion and excludes inventory conflicts with known captures', () => {
+    const game=createGame(seeded(48));
+    const humans=game.pieces.filter(unit=>unit.side==='white');
+    const promoted=humans.find(unit=>unit.power==='pawn')!;
+    const captured=humans.find(unit=>unit.power==='queen')!;
+    const initial=toPublicState(game,'black');
+    const beliefs=createBeliefs(initial,'black');
+    for(const unit of humans) beliefs[unit.id]=[unit.id===promoted.id?'queen':unit.power];
+    const ambiguous=humans.find(unit=>unit.power==='bishop')!;
+    beliefs[ambiguous.id]=['bishop','knight'];
+    const observed={...initial,pieces:initial.pieces.filter(unit=>unit.id!==captured.id).map(unit=>
+      unit.id===promoted.id?{...unit,square:sq('a3'),hasMoved:true}:unit),ownKingInCheck:undefined,
+      history:[{...move('a7','a8'),pieceId:promoted.id,promotion:'queen' as const},
+        {...move('c2','c1'),capturedPieceId:captured.id}]};
+    const posterior={particles:[Object.fromEntries(humans.map(unit=>[unit.id,unit.power]))]};
+    const worlds=sampledWorlds(observed,beliefs,3,seeded(77),Infinity,posterior);
+    expect(worlds).toHaveLength(3);
+    expect(worlds[0].pieces.find(unit=>unit.id===promoted.id)?.power).toBe('queen');
+    expect(posterior.particles[0][promoted.id]).toBe('queen');
+    expect(worlds.every(world=>world.pieces.find(unit=>unit.id===ambiguous.id)?.power==='bishop')).toBe(true);
+    const extra=humans.find(unit=>unit.power==='rook')!;
+    beliefs[extra.id]=['queen'];
+    expect(sampledWorlds(observed,beliefs,3,seeded(77),Infinity,posterior)).toEqual([]);
+  });
+
+  it('matches an exhaustive shallow reference for both perspectives and after a narrow TT probe', () => {
+    const fixture=state([piece('bk','black','king',0,0),piece('br','black','rook',2,2),
+      piece('wk','white','king',7,7),piece('wr','white','rook',4,4)],'black');
+    const context=(aiSide:Side)=>({aiSide,deadline:performance.now()+15000,table:new Map(),
+      timedOut:false,killers:new Map<number,string[]>(),history:new Map<string,number>()});
+    function minimax(game:GameState,depth:number,side:Side,ply=0):number {
+      if(game.status==='over') return !game.winner?0:game.winner===side?1000000-ply:ply-1000000;
+      if(!depth) return search(game,0,-Infinity,Infinity,context(side),ply,0);
+      const scores=allLegalMoves(game,game.turn).map(intent=>minimax(applyMove(game,intent)!,depth-1,side,ply+1));
+      return game.turn===side?Math.max(...scores):Math.min(...scores);
+    }
+    for(const side of ['black','white'] as const) {
+      const full=minimax(fixture,2,side);
+      const shared=context(side);
+      expect(search(fixture,2,full-30,full-20,shared,0,0)).toBeGreaterThanOrEqual(full-20);
+      expect(search(fixture,2,-Infinity,Infinity,shared,0,0)).toBeCloseTo(full,7);
+      expect(shared.timedOut).toBe(false);
+    }
+  });
+
+  it('searches quiet alternatives beyond the first eight root candidates', async () => {
+    const randomized=createGame(seeded(4));
+    const game={...randomized,positionCounts:undefined,pieces:randomized.pieces.map(unit=>({...unit,power:unit.visual}))};
+    const view=toPublicState(game,'white'), beliefs=exact(game);
+    const screen=await chooseAiMoveReport(view,beliefs,{timeBudgetMs:0,random:seeded(42)});
+    const originalLeaders=new Set(screen.finalCandidateScores.slice(0,8).map(candidate=>moveKey(candidate.move)));
+    const report=await chooseAiMoveReport(view,beliefs,{timeBudgetMs:1200,random:seeded(42)});
+    const discovery=report.finalCandidateScores.find(candidate=>{
+      if(!candidate.evidence?.searchedDepth||originalLeaders.has(moveKey(candidate.move))) return false;
+      const next=applyMove(game,candidate.move)!;
+      return !next.lastMove?.capturedPieceId&&!next.lastMove?.promotion&&!inCheck(next,'black');
+    });
+    expect(discovery).toBeDefined();
   });
 
   it('reduces avoidable loss on the fixed safety scenarios and avoids the mating reply', async () => {

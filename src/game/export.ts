@@ -79,6 +79,12 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
           if(report.perWorldRootScores.length>1) extra.push(`score spread ${Math.round(Math.max(...report.perWorldRootScores)-Math.min(...report.perWorldRootScores))}`);
         }
         if(report.stages) extra.push(Object.entries(report.stages).map(([stage,ms])=>`${stage} ${ms.toFixed(1)} ms`).join(', '));
+        if(report.transport) extra.push(Object.entries(report.transport).filter(([,ms])=>ms!==undefined)
+          .map(([stage,ms])=>`${stage} ${ms!.toFixed(1)} ms`).join(', '));
+        if(report.interruptedStages?.length) extra.push(`interrupted ${report.interruptedStages.join(', ')}`);
+        if(report.softOverrunMs) extra.push(`soft overrun ${report.softOverrunMs.toFixed(1)} ms`);
+        if(report.graceUsedMs) extra.push(`grace ${report.graceUsedMs.toFixed(1)} ms; completed layer ${report.graceCompletedLayer?'yes':'no'}; changed move ${report.graceChangedMove?'yes':'no'}`);
+        if(report.hardFailure) extra.push('worker failure');
         return extra.length?[ply,`  - ${extra.join(' · ')}`]:[ply];
       }), '');
   }

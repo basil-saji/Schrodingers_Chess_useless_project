@@ -62,8 +62,30 @@ const legacyPositionHash=(state:GameState)=>`${state.turn}|${JSON.stringify(stat
 function rightsMask(rights:CastlingRights){
   return Number(rights.white.kingSide)|(Number(rights.white.queenSide)<<1)|(Number(rights.black.kingSide)<<2)|(Number(rights.black.queenSide)<<3);
 }
+function effectiveRights(state:GameState):number {
+  const board=boardIndex(state).occupants;
+  let mask=0;
+  for(const side of ['white','black'] as const) {
+    const home=rank(side)*8, king=board[home+4], rights=state.castling[side];
+    if(king?.side!==side||king.power!=='king'||king.hasMoved) continue;
+    const short=board[home+7], long=board[home], offset=side==='white'?0:2;
+    if(rights.kingSide&&short?.side===side&&short.power==='rook'&&!short.hasMoved) mask|=1<<offset;
+    if(rights.queenSide&&long?.side===side&&long.power==='rook'&&!long.hasMoved) mask|=2<<offset;
+  }
+  return mask;
+}
+function effectiveEnPassant(state:GameState):Square|undefined {
+  const target=state.enPassant?.target;
+  if(!target||at(state,target)) return;
+  const row=target.row-direction(state.turn);
+  for(const col of [target.col-1,target.col+1]) {
+    const pawn=at(state,{row,col});
+    if(pawn?.side===state.turn&&enPassantTarget(state,pawn,target)&&keepsKingSafe(state,pawn,target)) return target;
+  }
+}
 export function positionHash(state:GameState):string {
-  return `${state.turn[0]}${rightsMask(state.castling)}|${state.enPassant?`${squareIndex(state.enPassant.target)}:${state.enPassant.pawnId}`:'-'}|${positionSummary(state).placement}`;
+  const ep=effectiveEnPassant(state);
+  return `v2:${state.turn[0]}${effectiveRights(state)}|${ep?squareIndex(ep):'-'}|${positionSummary(state).placement}`;
 }
 function ray(state:GameState,piece:Piece,start:number,end:number){
   const result:Square[]=[], board=boardIndex(state).occupants, lines=rays[squareIndex(piece.square)];
@@ -158,7 +180,7 @@ function doublePawn(piece:Piece,to:Square){return piece.power==='pawn'&&piece.sq
 function enPassantAfter(piece:Piece,to:Square):EnPassantState|undefined {
   return doublePawn(piece,to)?{target:{row:(piece.square.row+to.row)/2,col:to.col},captureSquare:{...to},pawnId:piece.id}:undefined;
 }
-function simulate(state:GameState,piece:Piece,to:Square,promotion?:Power){
+function simulatePieces(state:GameState,piece:Piece,to:Square,promotion?:Power):Piece[]{
   const castle=castleTarget(piece,to), ep=enPassantTarget(state,piece,to), capturedId=ep?state.enPassant?.pawnId:at(state,to)?.side!==piece.side?at(state,to)?.id:undefined;
   const rook=castle?at(state,{row:piece.square.row,col:rookColumn(to)}):undefined;
   const shifted={...piece,square:{...to},hasMoved:true,power:promotion??piece.power};
@@ -184,7 +206,10 @@ function simulate(state:GameState,piece:Piece,to:Square,promotion?:Power){
   edit(shifted,1);
   if(rookShifted) edit(rookShifted,1);
   boardIndexes.set(pieces,after);
-  return {...state,pieces};
+  return pieces;
+}
+function simulate(state:GameState,piece:Piece,to:Square,promotion?:Power):GameState {
+  return {...state,pieces:simulatePieces(state,piece,to,promotion)};
 }
 /** Temporarily update the indexed occupancy for a hypothetical attack probe. */
 function attackedAfter(state:GameState,piece:Piece,to:Square,side:Side,promotion?:Power):boolean {
@@ -230,27 +255,44 @@ export function allLegalMoves(state:GameState,side:Side):Move[] {
 function updateCastling(rights:CastlingRights,piece:Piece,captured?:Piece){const next:CastlingRights={white:{...rights.white},black:{...rights.black}};if(piece.power==='king'){next[piece.side].kingSide=false;next[piece.side].queenSide=false;}if(piece.power==='rook'&&piece.square.row===rank(piece.side)){if(piece.square.col===7)next[piece.side].kingSide=false;if(piece.square.col===0)next[piece.side].queenSide=false;}if(captured?.power==='rook'&&captured.square.row===rank(captured.side)){if(captured.square.col===7)next[captured.side].kingSide=false;if(captured.square.col===0)next[captured.side].queenSide=false;}return next;}
 export function isInsufficientMaterial(state:GameState):boolean{const active=state.pieces; if(active.length===2)return active.every(piece=>piece.power==='king'); if(active.length!==3)return false; const nonKings=active.filter(piece=>piece.power!=='king'); return active.filter(piece=>piece.power==='king').length===2&&nonKings.length===1&&(nonKings[0].power==='bishop'||nonKings[0].power==='knight');}
 export function applyMove(state:GameState,move:Move):GameState|null{
+  const firstHash=Object.keys(state.positionCounts??{})[0];
+  if(firstHash&&!firstHash.startsWith('v2:')&&state.initialPieces) {
+    let replay:GameState|null={pieces:state.initialPieces,turn:'white',castling:freshCastling(),
+      status:'playing',history:[],moveNumber:1};
+    for(const prior of state.history) {
+      replay=applyMove(replay,prior);
+      if(!replay) break;
+    }
+    if(replay&&positionHash(replay)===positionHash(state)) state={...state,positionCounts:replay.positionCounts};
+  }
   const piece=at(state,move.from);if(!piece||piece.side!==state.turn||!pseudo(state,piece).some(square=>same(square,move.to))||!keepsKingSafe(state,piece,move.to))return null;
   return applyGeneratedMove(state,move,piece);
 }
-function applyGeneratedMove(state:GameState,move:Move,piece=at(state,move.from)!):GameState|null {
+function applyGeneratedMove(state:GameState,move:Move,piece=at(state,move.from)!,recordHistory=true):GameState|null {
   const ep=enPassantTarget(state,piece,move.to), captured=ep?at(state,state.enPassant!.captureSquare):at(state,move.to);const promotionRank=piece.power==='pawn'&&(move.to.row===0||move.to.row===7);const promotion=promotionRank?(move.promotion??'queen'):undefined;
   if(promotion&&!promotionPowers.some(power=>power===promotion))return null;
-  const next=simulate(state,piece,move.to,promotion), nextTurn=other(state.turn), nextCastling=updateCastling(state.castling,piece,captured), nextEnPassant=enPassantAfter(piece,move.to);
+  const pieces=simulatePieces(state,piece,move.to,promotion), nextTurn=other(state.turn);
+  const nextCastling=updateCastling(state.castling,piece,captured), nextEnPassant=enPassantAfter(piece,move.to);
   const recorded={...move,promotion,pieceId:piece.id,capturedPieceId:captured?.id,isCastling:castleTarget(piece,move.to),isEnPassant:!!ep}, halfMoveClock=piece.power==='pawn'||!!captured?0:(state.halfMoveClock??0)+1;
-  const future={...next,turn:nextTurn,castling:nextCastling,enPassant:nextEnPassant,halfMoveClock};
+  const future={...state,pieces,turn:nextTurn,castling:nextCastling,enPassant:nextEnPassant,halfMoveClock};
   const previousCounts=halfMoveClock===0?{}:state.positionCounts??{[positionHash(state)]:1};
   const nextHash=positionHash(future);
   const previousHash=Object.keys(previousCounts)[0];
-  const legacyCount=previousHash?.includes('|{')?previousCounts[legacyPositionHash(future)]:undefined;
+  const v1Hash=previousHash&&!previousHash.startsWith('v2:')?
+    `${future.turn[0]}${rightsMask(future.castling)}|${future.enPassant?`${squareIndex(future.enPassant.target)}:${future.enPassant.pawnId}`:'-'}|${positionSummary(future).placement}`:undefined;
+  const legacyCount=v1Hash?(previousCounts[v1Hash]??previousCounts[legacyPositionHash(future)]):undefined;
   const positionCounts={...previousCounts,[nextHash]:(previousCounts[nextHash]??legacyCount??0)+1};
   const promotionsCount = state.promotionsCount ?? {white:0,black:0};
-  if(captured?.power==='king') return {...future,lastMove:recorded,history:[...state.history,recorded],positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status:'over',winner:state.turn,reason:'King captured'};
+  const history=recordHistory?[...state.history,recorded]:state.history;
+  if(captured?.power==='king') return {...future,lastMove:recorded,history,positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status:'over',winner:state.turn,reason:'King captured'};
   const canMove=hasLegalMove(future);
   const checkmate=!canMove&&inCheck(future,nextTurn); const insufficient=isInsufficientMaterial(future); const automaticDraw=!checkmate&&!insufficient&&(halfMoveClock>=100||positionCounts[nextHash]>=3); const status=canMove&&!automaticDraw&&!insufficient?'playing':'over';
   const reason=checkmate?'Checkmate':insufficient?'Draw by Insufficient Material':automaticDraw?(halfMoveClock>=100?'Draw by 50-Move Rule':'Draw by Threefold Repetition'):status==='over'?'Stalemate':undefined;
-  return {...future,lastMove:recorded,history:[...state.history,recorded],positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status,winner:checkmate?state.turn:undefined,reason};
+  return {...future,lastMove:recorded,history,positionCounts,moveNumber:state.moveNumber+(state.turn==='black'?1:0),promotionsCount:{...promotionsCount,[state.turn]:promotionsCount[state.turn]+(promotion?1:0)},status,winner:checkmate?state.turn:undefined,reason};
 }
+
+/** Search adjudicates from the position trail; only the public root needs a move transcript. */
+const applySearchMove=(state:GameState,move:Move)=>applyGeneratedMove(state,move,undefined,false)!;
 
 /** Ends the authoritative game when the human forfeits. */
 export function forfeitGame(state:GameState,winner:Side):GameState {
@@ -378,7 +420,9 @@ export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState,
   const moved=previous.pieces.find(piece=>same(piece.square,move.from));
   if(moved?.side===other(previousBeliefs.observer)){
     const candidates=next[moved.id] ?? allPowers;
-    const compatible=allPowers.filter(power=>movementShape(power,move.from,move.to,previous,moved.side));
+    const compatible=allPowers.filter(power=>movementShape(power,move.from,move.to,previous,moved.side)
+      &&(power!=='pawn'||(move.promotion||move.to.row!==rank(other(moved.side)))
+        &&(move.isEnPassant||previous.enPassant?.target===undefined||!same(move.to,previous.enPassant.target)||move.from.col===move.to.col)));
     const observed=candidates.filter(power=>compatible.includes(power));
     next[moved.id]=observed.length?observed:compatible;
     const oldDistribution=probabilities[moved.id];
@@ -386,7 +430,7 @@ export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState,
     const observedCapture=!!previous.pieces.find(piece=>same(piece.square,move.to)&&piece.side===previousBeliefs.observer);
     for(const power of next[moved.id]) {
       const likelihood=!observedCapture&&!current.ownKingInCheck&&hasTacticalAlternative(power,moved,previous)?0.8:1;
-      updated[power]=(oldDistribution?.[power]??standardCapacity[power]/16)*likelihood;
+      updated[power]=Math.max(0.0001,oldDistribution?.[power]??standardCapacity[power]/16)*likelihood;
     }
     probabilities[moved.id]=normaliseDistribution(updated);
     observations[moved.id]=(observations[moved.id]??0)+1;
@@ -480,12 +524,19 @@ function reconstructHistory(world:GameState,observer:Side):GameState {
     const moved=move.pieceId?previous.pieces.find(piece=>piece.id===move.pieceId):at(previous,move.to);
     if(move.capturedPieceId||move.promotion||move.isEnPassant||!moved||moved.power==='pawn') break;
     halfMoveClock++;
-    if(move.isCastling||firstMove.get(moved.id)===ply-1&&move.from.row===rank(moved.side)&&
-      (moved.power==='king'&&move.from.col===4||moved.power==='rook'&&(move.from.col===0||move.from.col===7))) recordPositions=false;
-    const pieces=previous.pieces.map(piece=>piece.id===moved.id?{...piece,square:move.from}:piece);
+    if(move.isCastling) recordPositions=false;
+    const pieces=previous.pieces.map(piece=>piece.id===moved.id?{...piece,square:move.from,hasMoved:(firstMove.get(piece.id)??ply-1)<ply-1}:piece);
     const prior=world.history[ply-2];
     const priorMover=prior?.pieceId?pieces.find(piece=>piece.id===prior.pieceId):undefined;
-    previous={...previous,pieces,castling:rightsAt(pieces,ply-1),turn:other(previous.turn),
+    const castling=rightsAt(pieces,ply-1);
+    if(firstMove.get(moved.id)===ply-1&&moved.initialSquare.row===rank(moved.side)&&same(move.from,moved.initialSquare)) {
+      const home=rank(moved.side);
+      const eligible=(power:Power,col:number)=>pieces.some(piece=>piece.side===moved.side&&piece.power===power
+        &&!piece.hasMoved&&same(piece.square,{row:home,col})&&same(piece.initialSquare,piece.square));
+      if(eligible('king',4)&&(moved.power==='king'&&(eligible('rook',0)||eligible('rook',7))
+        ||moved.power==='rook'&&(move.from.col===0||move.from.col===7))) recordPositions=false;
+    }
+    previous={...previous,pieces,castling,turn:other(previous.turn),
       enPassant:prior&&priorMover?enPassantAfter({...priorMover,square:prior.from},prior.to):undefined};
   }
   return {...current,positionCounts,halfMoveClock};
@@ -536,11 +587,13 @@ export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, coun
     const signature=constraints.map(({id})=>assignment[id]).join('/');
     if(!allowDuplicate&&seen.has(signature)) return false;
     if(roster.length===16&&publicState.pieces.length<32&&!fitsDistribution(roster.map(unit=>{
-      const fixed=promotions.has(unit.id)?'pawn':assignment[unit.id];
+      const fixed=promotions.has(unit.id)?'pawn':assignment[unit.id]??publicState.pieces.find(piece=>piece.id===unit.id)?.power;
       return fixed?{id:unit.id,powers:[fixed]}:unit;
     }))) return false;
     const world={...base,pieces:base.pieces.map(piece=>assignment[piece.id]?{...piece,power:assignment[piece.id]}:piece)};
     if(publicState.ownKingInCheck!==undefined&&inCheck(world,beliefs.observer)!==publicState.ownKingInCheck) return false;
+    if(publicState.turn===beliefs.observer&&publicState.lastMove?.pieceId&&
+      world.pieces.some(piece=>piece.id===publicState.lastMove?.pieceId&&piece.side===hiddenSide)&&inCheck(world,hiddenSide)) return false;
     seen.add(signature);
     worlds.push(world);
     nextParticles.push(assignment);
@@ -778,8 +831,9 @@ function editSummary(summary:PositionSummary,piece:Piece,delta:number) {
   summary.mid+=sign*pstMid[power][tableIndex];
   summary.end+=sign*pstEnd[power][tableIndex];
   summary.hash^=zobristTable[((white?0:1)*64+index)*6+powerIndex[power]];
-  if(piece.hasMoved) summary.hash^=zobristTable[768+index];
-  const mark=delta<0?'.':String.fromCharCode(65+powerIndex[power]+(white?0:6));
+  const spentPawnDouble=power==='pawn'&&piece.hasMoved&&piece.square.row===(white?6:1);
+  if(spentPawnDouble) summary.hash^=zobristTable[768+index];
+  const mark=delta<0?'.':spentPawnDouble?(white?'O':'P'):String.fromCharCode(65+powerIndex[power]+(white?0:6));
   summary.placement=summary.placement.slice(0,index)+mark+summary.placement.slice(index+1);
 }
 function positionSummary(state:GameState):PositionSummary {
@@ -792,19 +846,18 @@ function positionSummary(state:GameState):PositionSummary {
 }
 export function zobristHash(state:GameState):number {
   let hash=positionSummary(state).hash^(state.turn==='white'?0x9e3779b9:0x85ebca6b);
-  const rights=state.castling;
-  hash^=rights.white.kingSide?0x13579bdf:0;
-  hash^=rights.white.queenSide?0x2468ace0:0;
-  hash^=rights.black.kingSide?0x369c2581:0;
-  hash^=rights.black.queenSide?0x48ace013:0;
-  if(state.enPassant) hash^=zobristTable[768+squareIndex(state.enPassant.target)];
+  const rights=effectiveRights(state), ep=effectiveEnPassant(state);
+  hash^=Math.imul(rights,0x45d9f3b);
+  if(ep) hash^=zobristTable[768+squareIndex(ep)];
   return hash;
 }
 export type SearchTelemetry = { nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number };
 type SearchEntry={depth:number;score:number;bound:'exact'|'lower'|'upper';move:string};
-type SearchContext = { deadline: number; table: Map<string, SearchEntry>; timedOut: boolean; aiSide: Side; killers: Map<number,string[]>; history: Map<string,number>; telemetry?:SearchTelemetry; drawValue?:number };
+type SearchContext = { deadline: number; table: Map<string, SearchEntry>; timedOut: boolean; aiSide: Side; killers: Map<number,string[]>; history: Map<string,number>; telemetry?:SearchTelemetry; drawValue?:number; quietChecks?:boolean; fullLeafEvaluation?:boolean; pvs?:boolean };
 const MAX_SEARCH_ENTRIES=8192;
 export const AI_SEARCH_TIME_BUDGET_MS=1800;
+export const AI_SEARCH_GRACE_MS=45;
+export const AI_WORKER_TRANSPORT_MS=70;
 const DIRECT_SEARCH_TIME_BUDGET_MS=250;
 const QUIESCENCE_DEPTH=4;
 const MATE_TT_THRESHOLD=MATE_SCORE-10000;
@@ -820,12 +873,10 @@ function givesCheckAfter(state:GameState,move:Move):boolean{const moving=at(stat
 function quiescence(state:GameState,alpha:number,beta:number,aiSide:Side,depthGuard=8,context?:SearchContext,ply=0):number{
   if(context){context.telemetry??={nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0};context.telemetry.quiescenceNodes+=1;}
   const terminal=terminalScore(state,aiSide,ply,context?.drawValue);if(terminal!==undefined)return terminal;
-  if(context&&performance.now()>=context.deadline){context.timedOut=true;return evaluateChampion(state,aiSide);}
+  if(context&&performance.now()>=context.deadline){context.timedOut=true;return 0;}
   const maximizing=state.turn===aiSide, evading=inCheck(state,state.turn);
   if(ply===0&&!hasLegalMove(state)) return evading?(maximizing?-MATE_SCORE:MATE_SCORE):DRAW_SCORE;
-  const standPat=evaluateChampion(state,aiSide,state.pieces.length<=8);
-  // A side in check cannot "stand pat" - it must resolve the check, even via a quiet move, so every legal evasion is searched.
-  if(depthGuard<=-2) return standPat;
+  const standPat=evading?0:evaluateChampion(state,aiSide,context?.fullLeafEvaluation??state.pieces.length<=8);
   if(!evading){
     if(depthGuard<=0)return standPat;
     if(maximizing){if(standPat>=beta)return beta;alpha=Math.max(alpha,standPat);}else{if(standPat<=alpha)return alpha;beta=Math.min(beta,standPat);}
@@ -836,15 +887,23 @@ function quiescence(state:GameState,alpha:number,beta:number,aiSide:Side,depthGu
     if(piece.side!==state.turn) continue;
     for(const to of pseudo(state,piece)) {
       const tactical=evading||at(state,to)||enPassantTarget(state,piece,to)||piece.power==='pawn'&&to.row===rank(other(piece.side));
-      if(!tactical&&(depthGuard!==QUIESCENCE_DEPTH||state.pieces.length>12||!attackedAfter(state,piece,to,other(piece.side)))) continue;
+      if(!tactical&&(context?.quietChecks===false||depthGuard!==QUIESCENCE_DEPTH||state.pieces.length>12||!attackedAfter(state,piece,to,other(piece.side)))) continue;
       if(keepsKingSafe(state,piece,to)) noisy.push(...moveChoices(piece,to));
     }
   }
   const noisyMoves=noisy
     .map(move=>({move,order:moveOrderValue(state,move)}))
     .sort((a,b)=>b.order-a.order);
-  if(!noisyMoves.length)return standPat;
-  for(const {move} of noisyMoves){if(context&&performance.now()>=context.deadline){context.timedOut=true;break;}const next=applyGeneratedMove(state,move);if(!next)continue;const score=quiescence(next,alpha,beta,aiSide,depthGuard-1,context,ply+1);if(maximizing){alpha=Math.max(alpha,score);if(alpha>=beta)break;}else{beta=Math.min(beta,score);if(beta<=alpha)break;}}
+  if(!noisyMoves.length)return evading?(maximizing?-MATE_SCORE+ply:MATE_SCORE-ply):standPat;
+  for(const {move} of noisyMoves) {
+    if(context&&performance.now()>=context.deadline){context.timedOut=true;return 0;}
+    const next=applySearchMove(state,move);
+    const score=depthGuard<=-2
+      ?terminalScore(next,aiSide,ply+1,context?.drawValue)??evaluateChampion(next,aiSide,context?.fullLeafEvaluation??next.pieces.length<=8)
+      :quiescence(next,alpha,beta,aiSide,depthGuard-1,context,ply+1);
+    if(context?.timedOut) return 0;
+    if(maximizing){alpha=Math.max(alpha,score);if(alpha>=beta)break;}else{beta=Math.min(beta,score);if(beta<=alpha)break;}
+  }
   return maximizing?alpha:beta;
 }
 export function moveKey(move:Move){return `${key(move.from)}-${key(move.to)}-${move.promotion??''}`;}
@@ -875,12 +934,12 @@ function moveOrderValue(state:GameState,move:Move,context?:SearchContext,ply=0):
   score+=context?.history.get(id)??0;
   return score;
 }
-function positionKey(state:GameState,extension:number,drawValue:number){
+function positionKey(state:GameState,extension:number,context:SearchContext){
   // Positions before the most recent irreversible move cannot recur.
   const reversible=state.halfMoveClock??0;
   const counts=reversible?Object.entries(state.positionCounts??{})
     .sort(([a],[b])=>a.localeCompare(b)).map(([hash,count])=>`${hash}:${count}`).join(';'):'';
-  return `${zobristHash(state)}|${positionHash(state)}|${extension}|${drawValue}|${reversible}|${counts}`;
+  return `${positionHash(state)}|${extension}|${context.aiSide}|${context.drawValue??0}|${context.quietChecks!==false}|${context.fullLeafEvaluation}|${reversible}|${counts}`;
 }
 
 function createsTacticalThreat(before:GameState,after:GameState,move:Move):boolean {
@@ -903,12 +962,12 @@ export function search(state:GameState,depth:number,alpha=-Infinity,beta=Infinit
   context.telemetry??={nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0};
   context.telemetry.nodes+=1;
   const aiSide=context.aiSide,terminal=terminalScore(state,aiSide,ply,context.drawValue);if(terminal!==undefined)return terminal;
-  if(context&&performance.now()>=context.deadline){context.timedOut=true;return evaluateChampion(state,aiSide);}
+  if(performance.now()>=context.deadline){context.timedOut=true;return 0;}
   if(depth<=0)return quiescence(state,alpha,beta,aiSide,QUIESCENCE_DEPTH,context,ply);
   alpha=Math.max(alpha,-MATE_SCORE+ply);
   beta=Math.min(beta,MATE_SCORE-ply);
   if(alpha>=beta) return alpha;
-  const cacheKey=positionKey(state,extension,context.drawValue??0), alphaStart=alpha, betaStart=beta;
+  const cacheKey=positionKey(state,extension,context), alphaStart=alpha, betaStart=beta;
   const cached=context.table.get(cacheKey);
   if(cached) {
     context.telemetry.ttHits++;
@@ -918,16 +977,17 @@ export function search(state:GameState,depth:number,alpha=-Infinity,beta=Infinit
   const moves=allLegalMoves(state,state.turn)
     .map(move=>({move,order:cached?.move===moveKey(move)?1e7:moveOrderValue(state,move,context,ply)}))
     .sort((a,b)=>b.order-a.order);
-  if(!moves.length)return inCheck(state,state.turn)?(state.turn===aiSide?-MATE_SCORE+ply:MATE_SCORE-ply):DRAW_SCORE;
+  if(!moves.length)return inCheck(state,state.turn)?(state.turn===aiSide?-MATE_SCORE+ply:MATE_SCORE-ply):context.drawValue??DRAW_SCORE;
   const maximizing=state.turn===aiSide; let best=maximizing?-Infinity:Infinity,bestMove='',first=true;
-  for(const {move} of moves){if(performance.now()>=context.deadline){context.timedOut=true;break;} const next=applyGeneratedMove(state,move); if(!next) continue;
+  for(const {move} of moves){if(performance.now()>=context.deadline){context.timedOut=true;return 0;} const next=applySearchMove(state,move);
     const extend=depth===1&&extension>0&&!isCaptureMove(state,move)&&createsTacticalThreat(state,next,move)?1:0;
     const nextDepth=depth-1+extend;
-    const scout=!first&&nextDepth>0&&beta-alpha>0.01&&(maximizing?Number.isFinite(alpha):Number.isFinite(beta));
+    const scout=context.pvs!==false&&!first&&nextDepth>0&&beta-alpha>0.01&&(maximizing?Number.isFinite(alpha):Number.isFinite(beta));
     const probeAlpha=scout&&!maximizing?beta-0.01:alpha;
     const probeBeta=scout&&maximizing?alpha+0.01:beta;
     let score=search(next,nextDepth,probeAlpha,probeBeta,context,ply+1,extension-extend);
     if(scout&&!context.timedOut&&score>alpha&&score<beta) score=search(next,nextDepth,alpha,beta,context,ply+1,extension-extend);
+    if(context.timedOut) return 0;
     first=false;
     if(maximizing?score>best:score<best) bestMove=moveKey(move);
     if(maximizing){best=Math.max(best,score);alpha=Math.max(alpha,best);}else{best=Math.min(best,score);beta=Math.min(beta,best);} if(beta<=alpha){if(context&&!isCaptureMove(state,move)){const id=moveKey(move),list=context.killers.get(ply)??[];if(!list.includes(id))context.killers.set(ply,[id,...list].slice(0,2));context.history.set(id,(context.history.get(id)??0)+depth*depth);}break;}
@@ -1013,7 +1073,7 @@ function forcedWin(state:GameState,side:Side,remaining:number,deadline:number,wo
   const moves=allLegalMoves(state,state.turn).map(move=>({move,order:moveOrderValue(state,move)}))
     .sort((a,b)=>b.order-a.order);
   if(!moves.length) return state.turn!==side&&inCheck(state,state.turn);
-  const wins=({move}:typeof moves[number])=>forcedWin(applyGeneratedMove(state,move)!,side,remaining-1,deadline,work);
+  const wins=({move}:typeof moves[number])=>forcedWin(applySearchMove(state,move),side,remaining-1,deadline,work);
   return state.turn===side?moves.some(wins):moves.every(wins);
 }
 
@@ -1109,7 +1169,8 @@ type RootEvidence = {
   coverage:number; immediateMates:number; worstReplyLoss:number; draws:number;
   searchedDepth?:number; tacticalExtensions?:number; forcedMatePlies?:number; sharedReplyScore?:number; screenedWorlds?:number;
 };
-export type AiCandidate = {move:Move;perWorld:number[];average:number;evidence?:RootEvidence};
+export type WorldEvidence = {status:'evaluated';score:number}|{status:'illegal'|'not-generated'|'not-screened'};
+export type AiCandidate = {move:Move;perWorld:number[];average:number|null;worldEvidence?:WorldEvidence[];evidence?:RootEvidence};
 export type DecisionSource='PROVEN_MATE'|'FORCED_LEGAL_MOVE'|'COMPLETED_SEARCH'|'PARTIAL_SEARCH'|'TACTICAL_SHORTCUT'|'BUDGET_FALLBACK'|'WORKER_FALLBACK'|'ERROR_FALLBACK';
 export type AiSearchReport = {
   elapsedMs:number; completedDepth:number; nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number;
@@ -1118,13 +1179,22 @@ export type AiSearchReport = {
   screenedCandidates?:number; deeplySearchedWorlds?:number; distinctWorlds?:number; matePlies?:number;
   proofScope?:'resolved powers and public draw history';
   stages?:{belief:number; generation:number; screening:number; mate:number; search:number; planning:number};
+  interruptedStages?:Array<'belief'|'generation'|'screening'|'mate'|'search'|'planning'>;
+  softOverrunMs?:number; hardFailure?:boolean; graceUsedMs?:number; graceCompletedLayer?:boolean; graceChangedMove?:boolean;
+  transport?:{startup?:number; postMessage:number; requestTransit?:number; resultTransit?:number; apply:number; preparation:number};
+  workerClocks?:{received:number; finished:number};
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior };
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean };
+
+function basePositionScore(state:GameState,side:Side):number {
+  const summary=positionSummary(state), phase=gamePhase(state);
+  return (summary.material+summary.mid*phase+summary.end*(1-phase))*(side==='black'?1:-1);
+}
 
 export function workerFallbackReport(source:'WORKER_FALLBACK'|'ERROR_FALLBACK',elapsedMs:number):AiSearchReport {
   return {source,termination:source==='WORKER_FALLBACK'?'worker deadline':'worker error or unavailable',elapsedMs,
     completedDepth:0,nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0,sampledWorlds:0,perWorldRootScores:[],
-    finalCandidateScores:[],selectedMove:null,timedOut:source==='WORKER_FALLBACK',rootCandidates:0};
+    finalCandidateScores:[],selectedMove:null,timedOut:source==='WORKER_FALLBACK',hardFailure:true,rootCandidates:0};
 }
 
 export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefState,options:AiSearchOptions={}):Promise<AiSearchReport> {
@@ -1132,11 +1202,15 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   const budget=options.timeBudgetMs??AI_SEARCH_TIME_BUDGET_MS;
   const startTime=performance.now(), deadline=startTime+budget;
   const deadlineEnabled=budget>0;
+  const grace=Math.min(100,Math.max(0,options.graceMs??AI_SEARCH_GRACE_MS),budget*0.1);
+  const interrupted=new Set<NonNullable<AiSearchReport['interruptedStages']>[number]>();
   const worlds=sampledWorlds(publicState,beliefs,3,options.random,deadlineEnabled?deadline:Infinity,options.posterior);
   const afterBelief=performance.now();
+  if(deadlineEnabled&&afterBelief>=deadline) interrupted.add('belief');
   const assignments=worlds.map(world=>world.pieces.map(piece=>piece.power).join('/'));
   const distinct=new Set(assignments);
-  const candidates=new Map<string,{move:Move; positions:Array<GameState|null>}>();
+  const candidates=new Map<string,{move:Move; positions:Array<GameState|null|undefined>}>();
+  const worldGenerated=worlds.map(()=>false);
   let generatedComplete=true;
   const lastOwnMove=publicState.history.length>=2?publicState.history[publicState.history.length-2]:undefined;
   for(const [index,world] of worlds.entries()){
@@ -1144,54 +1218,76 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     const duplicate=assignments.indexOf(assignments[index]);
     if(duplicate!==index) {
       for(const candidate of candidates.values()) candidate.positions[index]=candidate.positions[duplicate];
+      worldGenerated[index]=worldGenerated[duplicate];
       continue;
     }
+    let complete=true;
     for(const move of allLegalMoves(world,aiSide)){
-      if(deadlineEnabled&&candidates.size&&performance.now()>=deadline) {generatedComplete=false;break;}
+      if(deadlineEnabled&&candidates.size&&performance.now()>=deadline) {generatedComplete=false;complete=false;break;}
       const id=moveKey(move);
-      const candidate=candidates.get(id)??{move,positions:worlds.map(()=>null)};
+      const candidate=candidates.get(id)??{move,positions:worlds.map((_,worldIndex)=>worldGenerated[worldIndex]?null:undefined)};
       candidate.positions[index]=applyGeneratedMove(world,move);
       candidates.set(id,candidate);
     }
+    worldGenerated[index]=complete;
+    if(complete) for(const candidate of candidates.values()) candidate.positions[index]??=null;
   }
   const afterGeneration=performance.now();
-  // Rank fully screened moves first, with valid ordinary intents available on a tight deadline.
-  const ordered=[...candidates.values()].map(({move,positions})=>{
+  if(!generatedComplete) interrupted.add('generation');
+  // Screen the most promising legal intents first. This ordering is a work queue,
+  // separate from the reported tactical score for each sampled position.
+  const screeningQueue=[...candidates.values()].map(candidate=>{
+    const estimates=candidate.positions.flatMap((position,index)=>{
+      if(!position) return [];
+      return [terminalScore(position,aiSide,1,rootDrawValue(worlds[index],aiSide))
+        ??basePositionScore(position,aiSide)-basePositionScore(worlds[index],aiSide)];
+    });
+    return {candidate,priority:estimates.length?robustScore(estimates):-Infinity};
+  }).sort((a,b)=>b.priority-a.priority);
+  const ordered=screeningQueue.map(({candidate:{move,positions}})=>{
     const evidence:RootEvidence={coverage:positions.filter(Boolean).length,immediateMates:0,worstReplyLoss:0,draws:0,screenedWorlds:0};
-    const perWorld:number[]=[];
+    const worldEvidence:WorldEvidence[]=[];
     for(const [index,position] of positions.entries()) {
       const duplicate=assignments.indexOf(assignments[index]);
-      if(duplicate!==index) {
-        perWorld.push(perWorld[duplicate]);
+      if(duplicate!==index&&position===positions[duplicate]) {
+        const previous=worldEvidence[duplicate];
+        worldEvidence.push(previous);
+        if(previous.status==='evaluated') evidence.screenedWorlds!++;
         if(position?.status==='over'&&!position.winner) evidence.draws++;
-        if(perWorld[duplicate]===-MATE_SCORE+2) evidence.immediateMates++;
+        if(previous.status==='evaluated'&&previous.score===-MATE_SCORE+2) evidence.immediateMates++;
         continue;
       }
-      const score=()=>{
-        if(!position) return -MATE_SCORE;
+      const assess=():WorldEvidence=>{
+        if(!position) return {status:position===null?'illegal':'not-generated'};
         const terminal=terminalScore(position,aiSide,1,rootDrawValue(worlds[index],aiSide));
         if(position.status==='over'&&!position.winner) evidence.draws++;
-        if(terminal!==undefined) { evidence.screenedWorlds!++; return terminal; }
-        if(deadlineEnabled&&performance.now()>=deadline) return -50000;
+        if(terminal!==undefined) { evidence.screenedWorlds!++; return {status:'evaluated',score:terminal}; }
+        if(deadlineEnabled&&performance.now()>=deadline) return {status:'not-screened'};
         const progress={completed:true};
         const loss=immediateReplyLoss(position,options.safety==='one-recapture',deadlineEnabled?deadline:Infinity,progress);
-        if(!progress.completed) return -50000;
+        if(!progress.completed) return {status:'not-screened'};
         evidence.screenedWorlds!++;
-        if(loss>=MATE_SCORE-2) { evidence.immediateMates++; return -loss; }
+        if(loss>=MATE_SCORE-2) { evidence.immediateMates++; return {status:'evaluated',score:-loss}; }
         evidence.worstReplyLoss=Math.max(evidence.worstReplyLoss,loss);
         const gain=materialEdge(position,aiSide)-materialEdge(worlds[index],aiSide);
+        const placement=basePositionScore(position,aiSide)-basePositionScore(worlds[index],aiSide)-gain;
         const endgame=position.pieces.length<=6?evaluateChampion(position,aiSide)*0.22:0;
-        return gain-loss*1.25+endgame+moveOrderValue(worlds[index],move)/1000;
+        return {status:'evaluated',score:gain-loss*1.25+endgame+Math.max(-60,Math.min(60,placement))*0.5
+          +moveOrderValue(worlds[index],move)/1000};
       };
-      perWorld.push(score());
+      worldEvidence.push(assess());
     }
-    const average=perWorld.reduce((sum,score)=>sum+score,0)/worlds.length;
-    const priority=robustScore(perWorld);
-    return {move,positions,perWorld,average,priority,evidence,coverage:evidence.coverage,immediateMates:evidence.immediateMates};
-  }).sort((a,b)=>a.immediateMates-b.immediateMates||b.coverage-a.coverage||b.priority-a.priority);
+    const perWorld=worldEvidence.flatMap(item=>item.status==='evaluated'?[item.score]:[]);
+    const average=perWorld.length?perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length:null;
+    const priority=perWorld.length?robustScore(perWorld):0;
+    const complete=worldEvidence.every(item=>item.status==='evaluated'||item.status==='illegal');
+    return {move,positions,worldEvidence,perWorld,average,priority,evidence,complete,coverage:evidence.coverage,immediateMates:evidence.immediateMates};
+  }).sort((a,b)=>Number(b.complete)-Number(a.complete)||a.immediateMates-b.immediateMates||b.coverage-a.coverage
+    ||b.evidence.screenedWorlds!-a.evidence.screenedWorlds!||b.priority-a.priority);
   const afterScreening=performance.now(), mateWork={nodes:0};
+  if(ordered.some(candidate=>candidate.worldEvidence.some(item=>item.status==='not-screened'))) interrupted.add('screening');
   const first=ordered[0];
-  const isSearchable=(candidate:typeof first)=>candidate.coverage===first?.coverage&&candidate.immediateMates===first?.immediateMates;
+  const isSearchable=(candidate:typeof first)=>candidate.complete===first?.complete&&candidate.coverage===first?.coverage&&candidate.immediateMates===first?.immediateMates;
   const searchable=ordered.filter(isSearchable);
   const resolved=publicState.pieces.filter(piece=>piece.side!==aiSide)
     .every(piece=>{
@@ -1203,15 +1299,17 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   if(resolved&&distinct.size===1&&worlds[0].pieces.length<=5&&materialEdge(worlds[0],aiSide)>=300) {
     for(const plies of [1,3,5]) {
       for(const candidate of searchable) {
-        if(plies>1&&performance.now()>=mateDeadline) break;
+        if(plies>1&&performance.now()>=mateDeadline) {interrupted.add('mate');break;}
         const next=candidate.positions[0];
         if(next&&forcedWin(next,aiSide,plies-1,mateDeadline,mateWork)) {
           candidate.evidence.forcedMatePlies=plies;
           candidate.average=MATE_SCORE-plies;
           candidate.priority=MATE_SCORE-plies;
           candidate.perWorld=candidate.perWorld.map(()=>MATE_SCORE-plies);
+          candidate.worldEvidence=candidate.worldEvidence.map(item=>item.status==='evaluated'?{status:'evaluated',score:MATE_SCORE-plies}:item);
         }
       }
+      if(plies>1&&!searchable.some(candidate=>candidate.evidence.forcedMatePlies)&&performance.now()>=mateDeadline) interrupted.add('mate');
       if(searchable.some(candidate=>candidate.evidence.forcedMatePlies)||performance.now()>=mateDeadline) break;
     }
     searchable.sort((a,b)=>b.priority-a.priority);
@@ -1221,38 +1319,60 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   const telemetry:SearchTelemetry={nodes:0,ttHits:0,ttStores:0,quiescenceNodes:0};
   let completedDepth=0, attemptedDepth=0, timedOut=performance.now()>=deadline;
   const searchedWorlds=new Set<number>();
-  const asReport=({move,perWorld,average,evidence}:typeof first):AiCandidate=>({move,perWorld,average,evidence});
+  const asReport=({move,perWorld,average,worldEvidence,evidence}:typeof first):AiCandidate=>({move,perWorld,average,worldEvidence,evidence});
   const excluded=ordered.filter(candidate=>!isSearchable(candidate)).map(asReport);
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
-  const screenAgreement=searchable[0]?Math.max(...searchable[0].perWorld)-Math.min(...searchable[0].perWorld):0;
+  const screenAgreement=searchable[0]?.perWorld.length?Math.max(...searchable[0].perWorld)-Math.min(...searchable[0].perWorld):0;
   const searchDeadline=planning?deadline-budget*(screenAgreement>300?0.22:0.12):deadline;
-  const context:SearchContext={deadline:searchDeadline,table,timedOut:false,aiSide,killers:new Map(),history:new Map(),telemetry};
+  const context:SearchContext={deadline:searchDeadline,table,timedOut:false,aiSide,killers:new Map(),history:new Map(),telemetry,
+    quietChecks:options.quietChecks,fullLeafEvaluation:options.fullLeafEvaluation};
   const forcedLegal=generatedComplete&&resolved&&distinct.size===1&&ordered.length===1;
   let previousLayer=new Map<string,AiCandidate>();
-  let stable=0;
+  let stable=0, lastCost=0, graceCompletedLayer=false, graceChangedMove=false, graceUsedMs=0;
+  const exploredAt=new Map<string,number>();
   for(let depth=1;searchable.length&&!timedOut&&depth<=9&&!forcedLegal&&!searchable[0].evidence.forcedMatePlies;depth+=1){
+    const layerStart=performance.now();
     attemptedDepth=depth;
     const depthScores:Array<AiCandidate & {priority:number;tacticalPriority:number}>=[];
-    const dense=worlds[0].pieces.length>12&&searchable.length>16;
-    const shortlisted=dense?searchable.filter((candidate,index)=>{
-      // Keep forcing moves, credible tactics and the candidates nearest the lead. In
-      // shallow iterations, every candidate retains its independently screened score.
-      const {move,positions}=candidate;
-      const lead=previousLayer.get(moveKey(searchable[0].move));
-      const prior=previousLayer.get(moveKey(move));
-      return index<(depth===1?8:6)||!!move.promotion
-        ||positions.some(position=>position&&(position.status==='over'&&position.winner===aiSide||inCheck(position,position.turn)))
-        ||depth>1&&!!prior&&!!lead&&lead.average-prior.average<100;
-    }):searchable;
-    for(const {move,positions,priority,evidence} of shortlisted){
-      if(performance.now()>=searchDeadline){context.timedOut=true;break;}
-      const perWorld:number[]=[];
+    const dense=options.rootSelection!=='full'&&worlds[0].pieces.length>12&&searchable.length>12;
+    let shortlisted=searchable;
+    if(dense&&!worlds.some(world=>inCheck(world,aiSide))) {
+      const remaining=Math.max(0,searchDeadline-layerStart);
+      const capacity=lastCost?Math.max(6,Math.min(20,Math.floor(remaining/(lastCost*2)))):remaining<100?8:12;
+      const forcing=searchable.filter(candidate=>candidate.move.promotion||candidate.positions.some(position=>
+        position&&(position.winner===aiSide||inCheck(position,position.turn))));
+      const tried=searchable.filter(candidate=>!forcing.includes(candidate));
+      const indexed=new Map(searchable.map((candidate,index)=>[candidate,index]));
+      const explorationSlots=Math.max(2,Math.floor(capacity/4));
+      const core=tried.slice(0,Math.max(2,capacity-forcing.length-explorationSlots));
+      const quiet=tried.filter(candidate=>!core.includes(candidate)&&!isCaptureMove(worlds[0],candidate.move));
+      quiet.sort((a,b)=>(exploredAt.get(moveKey(a.move))??0)-(exploredAt.get(moveKey(b.move))??0)
+        ||indexed.get(a)!-indexed.get(b)!);
+      const discovery:typeof searchable=[];
+      const origins=new Set<number>();
+      for(const candidate of quiet) {
+        const origin=squareIndex(candidate.move.from);
+        if(origins.has(origin)) continue;
+        origins.add(origin);
+        discovery.push(candidate);
+        if(discovery.length>=explorationSlots) break;
+      }
+      shortlisted=[...new Set([...searchable.slice(0,2),...forcing,...discovery,...core])];
+    }
+    for(const [candidateIndex,{move,positions,priority,evidence}] of shortlisted.entries()){
+      const beforeCandidate=performance.now();
+      if(beforeCandidate>=searchDeadline){context.timedOut=true;break;}
+      const canFinishLayer=completedDepth>0&&candidateIndex===shortlisted.length-1&&depthScores.length>0;
+      const grantGrace=grace>0&&canFinishLayer&&deadline-beforeCandidate<=Math.max(grace,lastCost*2)
+        &&deadline-searchDeadline<=grace;
+      context.deadline=grantGrace?deadline+grace:searchDeadline;
+      const worldEvidence:WorldEvidence[]=[];
       const extended:boolean[]=[];
       for(const [index,next] of positions.entries()){
         const duplicate=assignments.indexOf(assignments[index]);
         if(duplicate!==index) {
-          perWorld.push(perWorld[duplicate]);
+          worldEvidence.push(worldEvidence[duplicate]);
           extended.push(extended[duplicate]);
           continue;
         }
@@ -1260,33 +1380,46 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
         const tactical=depth>=2&&!!next&&!isCaptureMove(worlds[index],move)&&createsTacticalThreat(worlds[index],next,move);
         extended.push(tactical);
         if(next) searchedWorlds.add(index);
-        const previous=previousLayer.get(moveKey(move))?.perWorld[index];
+        const last=previousLayer.get(moveKey(move))?.worldEvidence?.[index];
+        const previous=last?.status==='evaluated'?last.score:undefined;
         const window=depth>=2&&previous!==undefined&&Math.abs(previous)<MATE_TT_THRESHOLD?80:Infinity;
         const low=window===Infinity?-Infinity:previous!-window, high=window===Infinity?Infinity:previous!+window;
         const effectiveDepth=depth-1+(tactical?1:0);
-        let score=next?search(next,effectiveDepth,low,high,context,1,tactical?0:1):-MATE_SCORE;
+        if(!next) {worldEvidence.push({status:next===null?'illegal':'not-generated'});continue;}
+        let score=search(next,effectiveDepth,low,high,context,1,tactical?0:1);
         if(next&&!context.timedOut&&(score<=low||score>=high)) score=search(next,effectiveDepth,-Infinity,Infinity,context,1,tactical?0:1);
-        perWorld.push(score);
         if(context.timedOut) break;
+        worldEvidence.push({status:'evaluated',score});
       }
+      if(grantGrace) graceUsedMs=Math.max(0,Math.min(grace,performance.now()-deadline));
       if(context.timedOut) break;
-      const average=perWorld.reduce((sum,score)=>sum+score,0)/worlds.length;
+      const perWorld=worldEvidence.flatMap(item=>item.status==='evaluated'?[item.score]:[]);
+      if(!perWorld.length) continue;
+      const average=perWorld.reduce((sum,score)=>sum+score,0)/perWorld.length;
       const reverse=lastOwnMove&&same(move.from,lastOwnMove.to)&&same(move.to,lastOwnMove.from)&&!isCaptureMove(worlds[0],move);
       const kingHunt=worlds[0].pieces.length<=6&&materialEdge(worlds[0],aiSide)>=400;
       const rankScore=robustScore(perWorld)-(reverse&&(kingHunt||Math.abs(average)<MATE_TT_THRESHOLD)?75:0);
-      depthScores.push({move,perWorld,average,evidence:{...evidence,searchedDepth:depth,
+      depthScores.push({move,perWorld,average,worldEvidence,evidence:{...evidence,searchedDepth:depth,
         tacticalExtensions:extended.filter(Boolean).length},priority:rankScore,tacticalPriority:priority});
     }
-    if(context.timedOut){timedOut=true;break;}
+    if(context.timedOut){timedOut=true;interrupted.add('search');break;}
+    if(!depthScores.length) break;
+    for(const candidate of depthScores) exploredAt.set(moveKey(candidate.move),depth);
+    lastCost=(performance.now()-layerStart)/depthScores.length;
     depthScores.sort((a,b)=>b.priority-a.priority||b.tacticalPriority-a.tacticalPriority);
+    if(graceUsedMs>0) {
+      graceCompletedLayer=true;
+      graceChangedMove=moveKey(finalCandidateScores[0].move)!==moveKey(depthScores[0].move);
+    }
     stable=moveKey(finalCandidateScores[0].move)===moveKey(depthScores[0].move)?stable+1:0;
     const order=new Map(depthScores.map(({move},index)=>[moveKey(move),index]));
     searchable.sort((a,b)=>(order.get(moveKey(a.move))??Infinity)-(order.get(moveKey(b.move))??Infinity));
-    finalCandidateScores=[...depthScores.map(({move,perWorld,average,evidence})=>({move,perWorld,average,evidence})),
+    finalCandidateScores=[...depthScores.map(({move,perWorld,average,worldEvidence,evidence})=>({move,perWorld,average,worldEvidence,evidence})),
       ...searchable.filter(candidate=>!order.has(moveKey(candidate.move))).map(candidate=>previousLayer.get(moveKey(candidate.move))??asReport(candidate)),
       ...excluded];
     completedDepth=depth;
     previousLayer=new Map(finalCandidateScores.filter(candidate=>candidate.evidence?.searchedDepth).map(candidate=>[moveKey(candidate.move),candidate]));
+    if(performance.now()>=searchDeadline) break;
     if(depth>=3&&stable>=2&&depthScores.length>1&&depthScores[0].priority-depthScores[1].priority>=300
       &&Math.max(...depthScores[0].perWorld)-Math.min(...depthScores[0].perWorld)<120
       &&depthScores[0].evidence!.worstReplyLoss===0) break;
@@ -1313,9 +1446,9 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       };
       top.sort((a,b)=>rank(b)-rank(a));
       finalCandidateScores=[...top,...finalCandidateScores.slice(best.length)];
-    }
+    } else if(performance.now()>=deadline) interrupted.add('planning');
   }
-  timedOut=performance.now()>=deadline;
+  timedOut=interrupted.size>0;
   const selected=finalCandidateScores[0];
   const source:DecisionSource=selected?.evidence?.forcedMatePlies?'PROVEN_MATE':forcedLegal?'FORCED_LEGAL_MOVE':
     completedDepth?(attemptedDepth>completedDepth?'PARTIAL_SEARCH':'COMPLETED_SEARCH'):
@@ -1324,11 +1457,14 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   return {elapsedMs:end-startTime,completedDepth,...telemetry,sampledWorlds:worlds.length,perWorldRootScores:selected?.perWorld??[],
     finalCandidateScores,selectedMove:selected?.move??null,timedOut,rootCandidates:ordered.length,source,attemptedDepth,mateNodes:mateWork.nodes,
     termination:source==='PROVEN_MATE'?'exhaustive mate proof':forcedLegal?'only legal move in resolved position':
-      timedOut?'decision deadline':context.timedOut?'main search allotment':!selected?'no ranked intent':
+      context.timedOut?'main search allotment':!selected?'no ranked intent':
+      interrupted.size?`${[...interrupted].join(', ')} interrupted`:
       stable>=2?'stable leading move':'search or tactical screening complete',
     screenedCandidates:ordered.filter(candidate=>candidate.evidence.screenedWorlds).length,deeplySearchedWorlds:searchedWorlds.size,
     distinctWorlds:distinct.size,matePlies:selected?.evidence?.forcedMatePlies,
     proofScope:selected?.evidence?.forcedMatePlies?'resolved powers and public draw history':undefined,
+    interruptedStages:[...interrupted],softOverrunMs:deadlineEnabled?Math.max(0,end-deadline):0,
+    hardFailure:false,graceUsedMs,graceCompletedLayer,graceChangedMove,
     stages:options.diagnostics?{belief:afterBelief-startTime,generation:afterGeneration-afterBelief,screening:afterScreening-afterGeneration,
       mate:afterMate-afterScreening,search:afterSearch-afterMate,planning:end-afterSearch}:undefined};
 }

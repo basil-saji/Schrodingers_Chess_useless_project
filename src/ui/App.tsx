@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { AI_SEARCH_GRACE_MS, AI_SEARCH_TIME_BUDGET_MS, AI_WORKER_TRANSPORT_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
@@ -103,6 +103,10 @@ export function App() {
   };
   const start = () => { sound.unlock(); sound.play('start'); epochRef.current += 1; terminateWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide); setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
   const requestAiMove = (publicState:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState, started:number) => new Promise<AiSearchReport>(resolve => {
+    const bootStart=workerRef.current?undefined:performance.timeOrigin+performance.now();
+    const softDeadline=started+AI_SEARCH_TIME_BUDGET_MS;
+    const hardDeadline=softDeadline+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS;
+    let startup:number|undefined, postMessage=0, sentAt=0, settled=false;
     try {
       workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
     } catch {
@@ -111,6 +115,8 @@ export function App() {
     }
     const worker = workerRef.current;
     const settle = (report:AiSearchReport) => {
+      if(settled) return;
+      settled=true;
       window.clearTimeout(timer);
       worker.removeEventListener('message',onMessage);
       worker.removeEventListener('error',onError);
@@ -119,16 +125,31 @@ export function App() {
         worker.terminate();
         workerRef.current = null;
       }
-      resolve(report);
+      const clocks=report.workerClocks, arrived=performance.timeOrigin+performance.now();
+      resolve({...report,transport:{startup,postMessage,requestTransit:clocks?Math.max(0,clocks.received-sentAt):undefined,
+        resultTransit:clocks?Math.max(0,arrived-clocks.finished):undefined,apply:0,preparation:0}});
     };
-    const onMessage = (event:MessageEvent<AiSearchReport>) => settle(event.data);
+    const onMessage = (event:MessageEvent<AiSearchReport|{readyAt:number}>) => {
+      if('readyAt' in event.data) {
+        if(bootStart!==undefined) startup=Math.max(0,event.data.readyAt-bootStart);
+        return;
+      }
+      if(performance.now()>=hardDeadline) onWatchdog();
+      else settle(event.data);
+    };
     const onError = () => settle(workerFallbackReport('ERROR_FALLBACK',performance.now()-started));
-    const remaining=Math.max(1,AI_SEARCH_TIME_BUDGET_MS-(performance.now()-started));
-    const timer = window.setTimeout(()=>settle(workerFallbackReport('WORKER_FALLBACK',performance.now()-started)),remaining+100);
+    const onWatchdog=()=>settle(workerFallbackReport('WORKER_FALLBACK',performance.now()-started));
+    const timer = window.setTimeout(onWatchdog,Math.max(0,hardDeadline-performance.now()));
     cancelAiRef.current = onError;
     worker.addEventListener('message',onMessage);
     worker.addEventListener('error',onError);
-    try { worker.postMessage({publicState,beliefs:currentBeliefs,diagnostics:SEARCH_EXPLANATIONS_ENABLED,timeBudgetMs:remaining}); }
+    try {
+      const sendStarted=performance.now();
+      sentAt=performance.timeOrigin+sendStarted;
+      worker.postMessage({publicState,beliefs:currentBeliefs,diagnostics:SEARCH_EXPLANATIONS_ENABLED,
+        softDeadline:performance.timeOrigin+softDeadline});
+      postMessage=performance.now()-sendStarted;
+    }
     catch { onError(); }
   });
 
@@ -139,7 +160,9 @@ export function App() {
     const preparationMs=performance.now()-started;
     const analysis=await requestAiMove(publicState,currentBeliefs,started);
     if (epoch!==epochRef.current) return;
+    const applyStarted=performance.now();
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move));
+    const applyMs=performance.now()-applyStarted;
     if (accepted) {
       const move=accepted.next.lastMove!;
       const ply=accepted.next.history.length;
@@ -149,8 +172,9 @@ export function App() {
       const source=accepted.fallback&&analysis.source!=='WORKER_FALLBACK'&&analysis.source!=='ERROR_FALLBACK'
         ?'BUDGET_FALLBACK':analysis.source==='PROVEN_MATE'&&!sameProof?'TACTICAL_SHORTCUT':analysis.source;
       const elapsedMs=performance.now()-started;
-      const stages=analysis.stages&&{...analysis.stages,belief:analysis.stages.belief+preparationMs};
-      setTelemetry(items=>[...items,{...analysis,elapsedMs,stages,selectedMove:move,ply,explanation,source,matePlies:sameProof,
+      const transport=analysis.transport&&{...analysis.transport,apply:applyMs,preparation:preparationMs};
+      setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
+        selectedMove:move,ply,explanation,source,matePlies:sameProof,
         proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],
         termination:accepted.fallback&&source==='BUDGET_FALLBACK'?'no ranked intent passed rules validation':analysis.termination}]);
       finish(accepted.next, other(aiSide));

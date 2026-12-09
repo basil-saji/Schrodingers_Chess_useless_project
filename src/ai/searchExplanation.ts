@@ -17,10 +17,12 @@ export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fall
     else if(evidence?.sharedReplyScore!==undefined) facts.push('Scored a shared continuation across sampled positions with the same observed reply.');
     else if(evidence?.searchedDepth) facts.push(`Search completed depth ${evidence.searchedDepth}.`);
     else if(report.source==='FORCED_LEGAL_MOVE') facts.push('Only legal move in the resolved position.');
-    else if(report.source==='BUDGET_FALLBACK') facts.push('Decision deadline reached before screening completed.');
+    else if(report.source==='BUDGET_FALLBACK'||report.finalCandidateScores[index].worldEvidence?.some(world=>world.status==='not-screened'||world.status==='not-generated')) {
+      facts.push('Decision deadline reached before screening completed.');
+    }
     else facts.push('Ranked by the immediate safety pass.');
     if(evidence) {
-      facts.push(`Legal in ${evidence.coverage}/${report.sampledWorlds} sampled positions.`);
+      facts.push(`Rules-checked in ${evidence.coverage}/${report.sampledWorlds} sampled positions.`);
       if(evidence.tacticalExtensions) facts.push('Search extended a fork or a line attack.');
       if(evidence.draws) facts.push(`Immediate draw in ${evidence.draws} sampled positions.`);
       if(evidence.immediateMates) facts.push(`Allows an immediate forced loss in ${evidence.immediateMates} sampled positions.`);
