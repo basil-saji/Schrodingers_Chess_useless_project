@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
+    "generate:games": "node src/ai/generateGames.mjs",
     "lint": "eslint ."
   },
   "dependencies": {

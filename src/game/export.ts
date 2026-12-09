@@ -8,7 +8,14 @@ const name = (square: Square) => `${files[square.col]}${8 - square.row}`;
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const pieceForMove = (move: Move, state: GameState) => state.initialPieces?.find(piece => piece.id === move.pieceId);
 
-export type ExportOptions = { humanSide: Side; aiSide: Side; telemetry?: Array<AiSearchReport & { ply: number }>; explanations?: readonly SearchExplanation[] };
+export type ExportTelemetry = AiSearchReport & { ply: number; side?: Side; computationMs?: number; searchSource?: string };
+export type ExportOptions = {
+  telemetry?: readonly ExportTelemetry[];
+  explanations?: readonly SearchExplanation[];
+} & (
+  { humanSide: Side; aiSide: Side; selfPlay?: never } |
+  { selfPlay: { gameNumber: number; seed: string; endReason?: string; elapsedMs: number; configuration: string } }
+);
 
 export type GameOverBoardView = 'reveal' | 'final';
 
@@ -53,13 +60,20 @@ export function getGameOverBoardPieces(state: GameState, view: GameOverBoardView
 
 export function buildGameExport(state: GameState, options: ExportOptions): string {
   const originals = state.initialPieces ?? state.pieces;
-  const result = state.status === 'playing' ? 'In Progress' : state.winner ? `${state.winner === options.humanSide ? 'Human' : 'AI'} — ${title(state.winner)}` : 'Draw';
+  const {selfPlay} = options;
+  const result = selfPlay?.endReason ? 'Incomplete' : state.status === 'playing' ? 'In Progress' : state.winner
+    ? selfPlay ? `AI ${title(state.winner)}` : `${state.winner === options.humanSide ? 'Human' : 'AI'} — ${title(state.winner)}`
+    : 'Draw';
+  const participants = options.selfPlay ? ['- White: AI White', '- Black: AI Black']
+    : [`- Human: ${title(options.humanSide)}`, `- AI: ${title(options.aiSide)}`];
   const lines = [
-    '# Schrödinger\'s Chess — Game Debug Export', '',
+    '# Schrödinger\'s Chess — Game Debug Export' + (selfPlay ? ` — Game ${selfPlay.gameNumber}` : ''), '',
     '## Game', '',
-    `- Human: ${title(options.humanSide)}`, `- AI: ${title(options.aiSide)}`, `- Result: ${result}`, `- End reason: ${state.status === 'playing' ? '—' : state.reason ?? '—'}`, '',
+    ...participants, `- Result: ${result}`, `- End reason: ${selfPlay?.endReason ?? (state.status === 'playing' ? '—' : state.reason ?? '—')}`, '',
     `- Engine version: ${aiBuildIdentity.version}`, `- Client build commit: ${aiBuildIdentity.commit} (${aiBuildIdentity.workingTree})`,
     `- Client engine identifier: ${aiBuildIdentity.engine}`, `- Expected worker identifier: ${aiBuildIdentity.worker}`, '',
+    ...(selfPlay ? [`- Game seed: ${selfPlay.seed}`, `- Engine configuration: ${selfPlay.configuration}`,
+      `- Game elapsed: ${selfPlay.elapsedMs.toFixed(1)} ms`, ''] : []),
     '## Piece Mapping', '', '`Side | Initial Square | Visual Identity | Movement Power`', '',
     ...[...originals].sort((a, b) => a.side.localeCompare(b.side) || a.initialSquare.row - b.initialSquare.row || a.initialSquare.col - b.initialSquare.col)
       .map(piece => `${title(piece.side)} | ${name(piece.initialSquare)} | ${title(piece.visual)} | ${title(piece.power)}`), '',
@@ -68,12 +82,15 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
   ];
   if (options.telemetry?.length) {
     lines.push('## AI Search Telemetry', '',
-      '`Ply | Decision | Termination | Depth complete/attempted | Main/Q/Mate nodes | TT hits/stores | Roots generated/screened | Worlds sampled/distinct/searched | Elapsed ms | Selected move`', '',
+      '`Ply | ' + (selfPlay ? 'Side | ' : '') + 'Decision | Termination | Depth complete/attempted | Main/Q/Mate nodes | TT hits/stores | Roots generated/screened | Worlds sampled/distinct/searched | Elapsed ms | Selected move`', '',
       ...options.telemetry.flatMap(report => {
         const move=report.selectedMove;
         const scores=report.perWorldRootScores.map(score=>Math.round(score)).join(', ');
-        const ply=`${report.ply} | ${report.source??'—'} | ${report.termination??'—'} | ${report.completedDepth}/${report.attemptedDepth??'—'} | ${report.nodes}/${report.quiescenceNodes}/${report.mateNodes??'—'} | ${report.ttHits}/${report.ttStores} | ${report.rootCandidates}/${report.screenedCandidates??'—'} | ${report.sampledWorlds}/${report.distinctWorlds??'—'}/${report.deeplySearchedWorlds??'—'} | ${Math.round(report.elapsedMs)} | ${move?`${name(move.from)} → ${name(move.to)}${move.promotion?`=${title(move.promotion)}`:''}`:'—'}`;
+        const side = selfPlay ? `AI ${title(report.side ?? 'unknown')} | ` : '';
+        const ply=`${report.ply} | ${side}${report.source??'—'} | ${report.termination??'—'} | ${report.completedDepth}/${report.attemptedDepth??'—'} | ${report.nodes}/${report.quiescenceNodes}/${report.mateNodes??'—'} | ${report.ttHits}/${report.ttStores} | ${report.rootCandidates}/${report.screenedCandidates??'—'} | ${report.sampledWorlds}/${report.distinctWorlds??'—'}/${report.deeplySearchedWorlds??'—'} | ${Math.round(report.elapsedMs)} | ${move?`${name(move.from)} → ${name(move.to)}${move.promotion?`=${title(move.promotion)}`:''}`:'—'}`;
         const extra=[];
+        if(report.searchSource) extra.push(`search decision ${report.searchSource}`);
+        if(report.computationMs!==undefined) extra.push(`engine call wall time ${report.computationMs.toFixed(3)} ms`);
         if(report.matePlies) extra.push(`mate in ${report.matePlies} plies (${report.proofScope})`);
         if(scores) extra.push(`world scores [${scores}]`);
         if(move) {
@@ -87,7 +104,8 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
         const diagnostic=report.diagnostics;
         if(diagnostic) {
           const build=diagnostic.workerBuild;
-          extra.push(build?`worker build ${build.commit}/${build.worker} (engine ${build.engine})`:'worker build unobserved');
+          if(build) extra.push(`worker build ${build.commit}/${build.worker} (engine ${build.engine})`);
+          else if(!selfPlay) extra.push('worker build unobserved');
           extra.push(`budget configured/effective/grace/watchdog ${diagnostic.configuredBudgetMs??'—'}/${diagnostic.effectiveBudgetMs?.toFixed(1)??'—'}/${diagnostic.graceAllowanceMs?.toFixed(1)??'—'}/${diagnostic.watchdogMs??'—'} ms`);
           if(diagnostic.ambiguousPieces!==undefined) extra.push(`ambiguous enemy pieces ${diagnostic.ambiguousPieces}`);
           if(diagnostic.excludedRoots) {
@@ -107,11 +125,15 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
         if(report.hardFailure) extra.push('worker failure');
         return extra.length?[ply,`  - ${extra.join(' · ')}`]:[ply];
       }), '');
+  } else if (selfPlay) {
+    lines.push('## AI Search Telemetry', '', 'No searches recorded.', '');
   }
-  if (SEARCH_EXPLANATIONS_ENABLED&&state.status==='over'&&options.explanations?.length) {
+  if (SEARCH_EXPLANATIONS_ENABLED&&(state.status==='over'||selfPlay)&&options.explanations?.length) {
     lines.push(...formatSearchExplanations(options.explanations));
+  } else if (selfPlay) {
+    lines.push('## AI Move Explanations', '', 'No moves to explain.', '');
   }
-  lines.push('## Final Position', '', state.status === 'playing' ? 'Current position (game in progress):' : 'Final position:', '',
+  lines.push('## Final Position', '', selfPlay?.endReason ? 'Position at termination:' : state.status === 'playing' ? 'Current position (game in progress):' : 'Final position:', '',
     ...(state.pieces.length ? state.pieces.map(piece => `${title(piece.side)} | ${name(piece.square)} | ${title(piece.visual)} | ${title(piece.power)} (original ${name(piece.initialSquare)})`) : ['No pieces remain.']), '');
   return lines.join('\n');
 }

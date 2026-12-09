@@ -219,6 +219,20 @@ npm run dev
 ```
 
 
+### Headless AI self-play
+
+From the repository root, run `npm run generate:games`. Edit the defaults at the top of [`src/ai/generateGames.mjs`](src/ai/generateGames.mjs) or pass flags after `--`.
+
+```sh
+npm run generate:games -- --games 2 --max-plies 4 --seed smoke --output src/ai/self-play-output/smoke.md
+```
+
+The defaults are 100 games and 300 plies per game. Reports go to `src/ai/self-play-output/self-play-<timestamp>.md` by default. Relative output paths are resolved from the repository root. Each report is flushed as its game finishes, and an existing report path is an error.
+
+The exported batch seed reproduces the starting assignments and the separate random streams for both seats. Timed search can still take different paths as CPU load and runtime timing vary. Both seats use the full 1,800 ms production search target and up to 45 ms grace. Searches run directly in Node, so browser transport latency and the browser worker watchdog are absent.
+
+Safety-limit, engine, and move-execution terminations are reported as incomplete. The production referee can reject speculative move candidates and continue with a legal alternative or fallback. Ctrl+C requests a stop at the next ply boundary, with the current position and batch summary written before exit.
+
 ### Project Demo
 
 # Video
