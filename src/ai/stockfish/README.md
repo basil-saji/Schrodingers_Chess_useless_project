@@ -43,7 +43,8 @@ From `src`, the production browser replay uses the real controller and workers. 
 
 ```bash
 node ai/replayWorkerIncident.mjs working stockfish
-SCHRODINGER_BROWSER_PLIES=80 node ai/replayWorkerIncident.mjs working stockfish-random
+SCHRODINGER_BROWSER_PLIES=80 node ai/replayWorkerIncident.mjs working stockfish-random 1 /tmp/browser-games.json
+SCHRODINGER_RANDOM_REPORT=/tmp/browser-games.json node ai/replayWorkerIncident.mjs working stockfish-tactics
 SCHRODINGER_GAME_EXPORT=/path/to/game.md node ai/replayWorkerIncident.mjs working stockfish-replay
 ```
 
@@ -53,8 +54,14 @@ The WASM differential run searched 1,000 playable randomized White starts and 98
 
 One hundred fixed-depth WASM games ended under referee rules. Every root matched the referee, including the random opponent's turns. The games contained 5,062 legal plies, with 4,472 actual Stockfish searches, 88 checkmates, eight threefold draws, and four royal captures. The differential fixtures also verified three-ply perft, pawn-right keys, state transitions, royal capture, castling, promotion, en passant, fifty-move draws, and a third occurrence as a terminal UCI root.
 
-The supplied 47-ply game was replayed with the actual Edge workers at all 24 recorded AI positions. The old build used Legacy 24 times because of back-rank pawns. The variant built with Emscripten used Stockfish on 23 turns, including 17 analyses spanning three distinct worlds. It used Legacy once during cold initialization. The referee accepted the resulting rankings at every turn. Wall-time median and p95 were 1,490 ms and 1,502 ms with the variant, compared with 1,608 ms and 1,803 ms on the baseline. These were local measurements of the replay and establish no playing-strength advantage.
+The supplied 47-ply game was replayed with the actual Edge workers at all 24 recorded AI positions. The old build used Legacy 24 times because of back-rank pawns. The final variant replay used Stockfish on 21 turns, including 15 analyses spanning three distinct worlds. It used Legacy twice during initialization and once at a UCI deadline. No turn fell back for rules compatibility, and every resulting ranking supplied a referee-accepted move. Wall-time median and p95 were 1,450 ms and 1,608 ms on the final replay, compared with 1,608 ms and 1,803 ms on the baseline. These local measurements establish no playing-strength advantage.
 
-The WASM is 1,848,985 bytes uncompressed (about 1.20 MB gzip) and the loader is 28,230 bytes. A desktop Node cold start with a 16 MiB hash took 436 ms, an idle `isready` round trip took 0.50 ms, and one 300 ms search returned in 306 ms. Peak process RSS including Node was 109 MiB. In the Edge replay, the cold UCI startup took 1,558 ms. Browser worker peak memory and physical mobile performance remain unmeasured.
+The WASM is 1,848,985 bytes uncompressed (about 1.20 MB gzip) and the loader is 28,230 bytes. A desktop Node cold start with a 16 MiB hash took 436 ms, an idle `isready` round trip took 0.50 ms, and one 300 ms search returned in 306 ms. Peak process RSS including Node was 109 MiB. The first warm decision in the final Edge replay reported 1,524 ms of cold UCI startup. Browser worker peak memory and physical mobile performance remain unmeasured.
 
 The production PWA smoke test upgraded from the previous service worker, removed its obsolete WASM cache, and read the new 1,848,985-byte asset offline. It performed two genuine Stockfish decisions after the upgrade and exported both. The worker inputs kept opponent powers private, and belief memory persisted between the moves.
+
+The final browser head-to-head completed all four color-swapped games from seeds 411 and 772 under the shared 1,800 ms budget. The results were **1 Stockfish win, 3 Legacy wins, 0 draws**, across 209 plies. Stockfish searched 102 of 104 requested turns (98.1%). Both substitutions occurred during initialization. There were zero compatibility fallbacks, worker exceptions, illegal moves, and emergency referee decisions. Requested Stockfish turns had a 1,447 ms median and 1,459 ms p95. Requested Legacy turns had a 1,607 ms median and 1,801 ms p95.
+
+The offline referee audit found no missed immediate wins, one avoidable immediate winning reply allowed by Stockfish, and none allowed by Legacy. Stockfish captured 82.1 pawn-equivalents in 102 actual moves. Legacy captured 138.6 in 107 actual moves, including the two substitutions. These are outcome and tactical counts for two paired arrangements. The offline audit sees the resolved board and supplies no input to the live AI.
+
+With Edge DevTools configured for 2× CPU throttling, the final compatibility probe completed three genuine cross-world decisions out of four. One cold turn used Legacy. The accepted worlds matched the referee in all probes, including the castling, en passant, capture-promotion, and checkmate fixtures.
