@@ -1,0 +1,4 @@
+stockfish-* -text
+Copying.txt -text whitespace=cr-at-eol
+*.nnue -text
+*.tar.gz -text

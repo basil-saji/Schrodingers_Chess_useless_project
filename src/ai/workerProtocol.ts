@@ -1,13 +1,14 @@
 import type {AiSearchReport, BeliefState, PublicState} from '../game/engine';
+import type {BackendName} from './stockfish/search';
 
-export const AI_WORKER_PROTOCOL = 1;
+export const AI_WORKER_PROTOCOL = 2;
 export const workerClock = () => (Number.isFinite(performance.timeOrigin)
   ? performance.timeOrigin : Date.now() - performance.now()) + performance.now();
 export type WorkerBuild = {commit:string; engine:string; worker:string};
 export type WorkerStage = 'startup'|'request'|'belief'|'generation'|'screening'|'search'|'finalizing'|'response';
 export type WorkerFailure = {kind:string; stage:WorkerStage; message:string; name?:string; stack?:string; asset?:string};
 export type WorkerRequest = {
-  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number;
+  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number; backend?:BackendName;
 };
 export type WorkerResponse =
   | {type:'ready'; protocol:number; build:WorkerBuild; at:number}

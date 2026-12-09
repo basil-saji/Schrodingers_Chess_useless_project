@@ -1,0 +1,54 @@
+import {expect,it} from 'vitest';
+import {createUciEngine} from './uci';
+import type {ResolvedPosition} from './position';
+
+class Transport extends EventTarget {
+  commands:string[]=[];
+  terminated=false;
+  stall=false;
+  postMessage(command:string) {
+    this.commands.push(command);
+    if(command==='uci') this.reply('id name Stockfish 19 Lite WASM\nuciok');
+    if(command==='isready') this.reply('readyok');
+    if(command==='go perft 1') this.reply('e2e4: 1\nNodes searched: 1');
+    if(command.startsWith('go movetime')&&!this.stall) {
+      this.reply('info depth 4 multipv 1 score cp 30 nodes 48 pv e2e4\nbestmove e2e4');
+    }
+  }
+  reply(data:string) {queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data})));}
+  terminate() {this.terminated=true;}
+}
+
+const position:ResolvedPosition={fen:'',command:'position startpos',legal:new Map()};
+
+it('drains sequential UCI searches on one engine after verification and perft',async()=>{
+  const transport=new Transport();
+  let starts=0;
+  const engine=createUciEngine(()=>{starts++;return transport as unknown as Worker;});
+  await engine.ready(performance.now()+500);
+  expect(await engine.legalMoves(position,performance.now()+500)).toEqual(new Set(['e2e4']));
+  expect((await engine.analyze(position,performance.now()+500)).lines[0].score).toEqual({kind:'cp',value:30});
+  expect((await engine.analyze(position,performance.now()+500,['e2e4'],1)).best).toBe('e2e4');
+  expect(transport.commands.at(-1)).toMatch(/searchmoves e2e4$/);
+  expect(starts).toBe(1);
+  engine.retire();
+});
+
+it('stops and retires a stalled engine, then ignores its reply during recovery',async()=>{
+  const transports:Transport[]=[];
+  const engine=createUciEngine(()=>{
+    const transport=new Transport();
+    transports.push(transport);
+    return transport as unknown as Worker;
+  });
+  await engine.ready(performance.now()+500);
+  transports[0].stall=true;
+  await expect(engine.analyze(position,performance.now()+55)).rejects.toThrow('UCI deadline');
+  expect(transports[0].commands).toContain('stop');
+  expect(transports[0].terminated).toBe(true);
+  await engine.ready(performance.now()+500);
+  transports[0].reply('bestmove e2e3');
+  expect((await engine.analyze(position,performance.now()+500)).best).toBe('e2e4');
+  expect(transports).toHaveLength(2);
+  engine.retire();
+});

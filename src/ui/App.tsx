@@ -8,6 +8,7 @@ import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
 import { BeliefInspector } from './BeliefInspector';
 import { AI_WATCHDOG_MS, createBrowserAiWorker } from '../ai/browserWorker';
+import type {BackendName} from '../ai/stockfish/search';
 
 const files = 'abcdefgh';
 const previewPosition: Record<number, [Power, Side]> = {
@@ -37,6 +38,7 @@ export function App() {
   const [promotionMove,setPromotionMove] = useState<Move|null>(null);
   const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply:number; explanation?:SearchExplanation }>>([]);
   const [aiWorker] = useState(createBrowserAiWorker);
+  const [backend,setBackend] = useState<BackendName>('stockfish19');
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
 
@@ -104,7 +106,7 @@ export function App() {
     const epoch=epochRef.current;
     const publicState=toPublicState(current,aiSide);
     const preparationMs=performance.now()-started;
-    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED);
+    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED,undefined,backend);
     if (epoch!==epochRef.current || !analysis) return;
     const applyStarted=performance.now();
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move),currentBeliefs);
@@ -182,6 +184,10 @@ export function App() {
               <ChessPiece type="rook" side="white" /><span><strong>MULTIPLAYER</strong><small>Play a friend with a room code</small></span><b aria-hidden="true">›</b>
             </button>
           </div>
+          <label>Singleplayer engine <select value={backend} onChange={event=>setBackend(event.target.value as BackendName)}>
+            <option value="stockfish19">Stockfish 19 (experimental)</option>
+            <option value="legacy">Legacy</option>
+          </select></label>
           <details className="home-rules">
             <summary>How to play</summary>
             <p>Select one of your pieces to see its movement power and legal moves. Watch your opponent’s moves to work out their powers. The piece with king power is the one you must protect.</p>
@@ -198,12 +204,21 @@ export function App() {
         explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
   );
   const snapshot = import.meta.env.DEV ? telemetry.at(-1)?.diagnostics?.belief?.snapshot : undefined;
+  const lastDecision=telemetry.at(-1);
+  const lastSearch=lastDecision?.diagnostics?.stockfish;
   return (
     <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
       thinking={thinking} promotion={promotionMove} onSquare={clickSquare}
       onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
       onIllegalMove={() => sound.play('illegal')}
-      developerPanel={snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />} />
+      developerPanel={<>
+        {backend==='stockfish19' && lastDecision && <p className="match-history" role="status">
+          {lastDecision.hardFailure?'AI worker interrupted · emergency move':
+            lastSearch?.used==='stockfish19'?'Stockfish 19':
+            lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}
+        </p>}
+        {snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />}
+      </>} />
   );
 }
 

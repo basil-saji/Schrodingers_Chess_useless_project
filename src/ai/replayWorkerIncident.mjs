@@ -18,10 +18,14 @@ const fixtures=JSON.parse(readFileSync(join(here,'worker-incident-fixtures.json'
 const read=(path)=>ref==='working'?readFileSync(join(repo,path),'utf8'):
   execFileSync('git',['show',`${ref}:${path}`],{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const sources=['game/engine.ts','ai/ai.worker.ts','ai/buildIdentity.ts','ai/beliefMemory.ts','ai/jointBelief.ts',
-  'ai/threatBelief.ts','ai/browserWorker.ts','ai/workerProtocol.ts'];
+  'ai/threatBelief.ts','ai/browserWorker.ts','ai/workerProtocol.ts','ai/stockfish/position.ts','ai/stockfish/search.ts',
+  'ai/stockfish/uci.ts','ai/stockfish/vendor/stockfish-19-lite-single.js','ai/stockfish/vendor/stockfish-19-lite-single.wasm'];
 for(const path of sources) {
   let contents;
-  try {contents=read('src/'+path);} catch {continue;}
+  try {
+    contents=path.endsWith('.wasm')?(ref==='working'?readFileSync(join(src,path)):
+      execFileSync('git',['show',`${ref}:src/${path}`],{cwd:repo,stdio:['ignore','pipe','pipe'],maxBuffer:5*1024*1024})):read('src/'+path);
+  } catch {continue;}
   mkdirSync(dirname(join(buildRoot,path)),{recursive:true});
   writeFileSync(join(buildRoot,path),contents);
 }
@@ -37,10 +41,15 @@ const driver=legacy?`
     return {request:requestAiMove,reset(){cancelAiRef.current?.();workerRef.current?.terminate();workerRef.current=null;}};
   }
 `:`import {createBrowserAiWorker} from './ai/browserWorker';`;
+const derived=scenario==='stockfish'||scenario==='stockfish-duel';
 writeFileSync(join(buildRoot,'replay.ts'),`
 import {AI_SEARCH_GRACE_MS,AI_SEARCH_TIME_BUDGET_MS,AI_WORKER_TRANSPORT_MS,workerFallbackReport,
   createGame,createBeliefs,toPublicState,updateBeliefs,applyMove,applyAiIntent,allLegalMoves,inCheck} from './game/engine';
 ${driver}
+${derived?`import {projectMemory,remember} from './ai/beliefMemory';
+import {powerBit} from './ai/jointBelief';
+import {adaptWorld,toUci} from './ai/stockfish/position';
+import {createUciEngine} from './ai/stockfish/uci';`:''}
 const loadGame=(fixture,number)=>{
   const base=createGame(()=>.25);
   const pieceSquare=square=>'abcdefgh'[square.col]+(8-square.row);
@@ -52,6 +61,137 @@ const loadGame=(fixture,number)=>{
 const square=name=>({row:8-Number(name[1]),col:'abcdefgh'.indexOf(name[0])});
 const intent=move=>({from:square(move),to:square(move.slice(2)),promotion:move.slice(4)||undefined});
 const rand=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+${derived?`
+async function checkStockfish(duel) {
+  const price={pawn:100,knight:320,bishop:330,rook:500,queen:900,king:20000};
+  // Offline only. No actual opponent assignment from this referee calculation
+  // is sent to either search backend.
+  function immediateExposure(state){
+    if(state.status==='over') return 0;
+    let worst=0;
+    for(const move of allLegalMoves(state,state.turn)){
+      const after=applyMove(state,move), id=after?.lastMove?.capturedPieceId;
+      if(!id) continue;
+      const captured=state.pieces.find(piece=>piece.id===id);
+      let recapture=0;
+      if(after.status==='playing') for(const reply of allLegalMoves(after,after.turn)){
+        if(toUci(reply).slice(2,4)!==toUci(move).slice(2,4)) continue;
+        const restored=applyMove(after,reply)?.lastMove?.capturedPieceId;
+        const piece=after.pieces.find(piece=>piece.id===restored);
+        recapture=Math.max(recapture,piece?price[piece.power]:0);
+      }
+      worst=Math.max(worst,(captured?price[captured.power]:0)-recapture);
+    }
+    return worst;
+  }
+  function setup(plies) {
+    const base=createGame(()=>.25);
+    const pieces=base.pieces.map(piece=>({...piece,power:piece.visual}));
+    let state={...base,pieces,initialPieces:pieces,positionCounts:undefined,checkHistory:[false]};
+    for(const move of plies) state=applyMove(state,intent(move));
+    return state;
+  }
+  function observe(state,synthetic=false) {
+    const side=state.turn,view=toPublicState(state,side);
+    const beliefs=createBeliefs(synthetic?{...view,history:[],lastMove:undefined,ownKingInCheck:undefined}:view,side);
+    // Synthetic public facts for this test. Four original enemy pieces are
+    // deliberately ambiguous between knight and rook across complete inventories.
+    const opponent=side==='white'?'black':'white';
+    const facts=Object.fromEntries(view.roster.filter(piece=>piece.side===opponent).map(piece=>[
+      piece.id,['rook','knight'].includes(piece.visual)?powerBit('rook')|powerBit('knight'):powerBit(piece.visual),
+    ]));
+    const memory=remember(beliefs.memory,view.history.length,view.pieces,undefined,facts);
+    const inferred=projectMemory(memory);
+    return {view,beliefs:{...beliefs,...inferred.candidates,memory,probabilities:inferred.probabilities}};
+  }
+  if(duel){
+    const fixture=(strong,power)=>{
+      const base=setup([]);
+      const squares=strong==='white'?['f6',power==='queen'?'g6':'a7','h8']:['f3',power==='queen'?'g3':'a2','h1'];
+      const roles=[
+        base.pieces.find(piece=>piece.side===strong&&piece.power==='king'),
+        base.pieces.find(piece=>piece.side===strong&&piece.power===power),
+        base.pieces.find(piece=>piece.side!==strong&&piece.power==='king'),
+      ];
+      return {...base,turn:strong,pieces:roles.map((piece,i)=>({...piece,square:square(squares[i]),hasMoved:true})),
+        castling:{white:{kingSide:false,queenSide:false},black:{kingSide:false,queenSide:false}}};
+    };
+    const matches=[];
+    for(const [material,initialSide] of [['queen','white'],['rook','black']]) {
+      for(const derivedSide of ['white','black']) {
+        const clients={white:createBrowserAiWorker(),black:createBrowserAiWorker()};
+        let state=fixture(initialSide,material);
+        const decisions=[];
+        try {
+          for(const side of ['white','black']) {
+            const {view,beliefs}=observe({...state,turn:side},true);
+            await clients[side].request(view,beliefs,performance.now(),false,2703,side===derivedSide?'stockfish19':'legacy');
+          }
+          for(let ply=0;ply<16&&state.status==='playing';ply++) {
+            const {view,beliefs}=observe(state,true);
+            const backend=state.turn===derivedSide?'stockfish19':'legacy';
+            const started=performance.now();
+            const report=await clients[state.turn].request(view,beliefs,started,true,2704+ply,backend);
+            if(!report) throw Error('No decision returned in paired benchmark');
+            const accepted=applyAiIntent(state,view,report.finalCandidateScores.map(candidate=>candidate.move),beliefs);
+            if(!accepted) throw Error('No legal move in paired benchmark');
+            decisions.push({backend,used:report.diagnostics?.stockfish?.used??'legacy',move:toUci(accepted.next.lastMove),
+              ms:performance.now()-started,depth:report.completedDepth,source:report.source,reason:report.diagnostics?.stockfish?.reason,
+              fallback:accepted.fallback});
+            state=accepted.next;
+          }
+        } finally {for(const client of Object.values(clients)) client.reset();}
+        matches.push({material,initialSide,derivedSide,plies:state.history.length,
+          result:state.status==='over'?state.reason:'ply limit',winner:state.winner,decisions});
+      }
+    }
+    return {matches};
+  }
+  const rows=[], client=createBrowserAiWorker();
+  const cases=[
+    setup([]),setup(['e2e4']),setup(['d2d4','d7d5','g1f3','g8f6']),
+    setup(['e2e4','a7a6','e4e5','d7d5']),
+  ];
+  for(const [index,state] of cases.entries()) {
+    const {view,beliefs}=observe(state);
+    for(const backend of ['stockfish19','legacy']) {
+      const started=performance.now();
+      const report=await client.request(view,beliefs,started,true,107+index,backend);
+      const accepted=applyAiIntent(state,view,report.finalCandidateScores.map(candidate=>candidate.move),beliefs);
+      rows.push({case:index+1,backend,used:report.diagnostics?.stockfish?.used??'legacy',detail:report.diagnostics?.stockfish,
+        valid:!!accepted&&!accepted.fallback,ms:performance.now()-started,depth:report.completedDepth,nodes:report.nodes,
+        exposure:accepted?immediateExposure(accepted.next):null,failure:report.diagnostics?.workerExecution?.failure});
+    }
+  }
+  client.reset();
+
+  const reference=createUciEngine();
+  const rules=[];
+  try {
+    await reference.ready(performance.now()+3000);
+    const castling=setup(['e2e4','e7e5','g1f3','g8f6','f1e2','f8e7']);
+    const promotion=setup([]);
+    const select=(side,power,at)=>({...promotion.pieces.find(piece=>piece.side===side&&piece.power===power),
+      square:square(at),hasMoved:true});
+    promotion.pieces=[select('white','king','h1'),select('black','king','h8'),
+      select('white','pawn','a7'),select('black','rook','b8')];
+    for(const [label,state] of [['castling',castling],['en passant',cases[3]],['capture promotion',promotion]]) {
+      const position=adaptWorld(state);
+      if('reason' in position) throw Error(position.reason);
+      const moves=await reference.legalMoves(position,performance.now()+500);
+      if(moves.size!==position.legal.size||[...moves].some(move=>!position.legal.has(move))) throw Error(label+' perft differs');
+      rules.push({label,moves:moves.size});
+    }
+    const mate=setup(['f2f3','e7e5','g2g4','d8h4']);
+    const mateFen='rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3';
+    const mateMoves=await reference.legalMoves({command:'position fen '+mateFen},performance.now()+500);
+    if(mate.reason!=='Checkmate'||!('reason' in adaptWorld(mate))||mateMoves.size!==0) throw Error('Checkmate parity failed');
+    rules.push({label:'checkmate',moves:mateMoves.size});
+  } finally {reference.retire();}
+  let incompatible=0;
+  for(let seed=1;seed<=40;seed++) if('reason' in adaptWorld(createGame(rand(seed)))) incompatible++;
+  return {rows,rules,incompatible,totalOpenings:40};
+}`:''}
 async function play(fixture,counter,limit,fullGame=false) {
   const client=createBrowserAiWorker(),observer=fixture.observer;
   let game=fullGame?createGame(rand(counter)):loadGame(fixture,counter);
@@ -91,6 +231,7 @@ async function play(fixture,counter,limit,fullGame=false) {
   } finally {client.reset();}
 }
 window.runIncident=async (fixtures,scenario)=>{
+  ${derived?`return checkStockfish(scenario==='stockfish-duel');`:''}
   if(scenario==='games') return [
     await play({observer:'white'},29,280,true),
     await play({observer:'black'},137,280,true),
@@ -132,7 +273,7 @@ const server=createServer(async (request,response)=>{
   }
   const target=resolve(dist,'.'+path);
   if(!target.startsWith(dist+sep)) {response.writeHead(404).end();return;}
-  try {const file=await readFile(target);response.setHeader('Content-Type','application/javascript');response.end(file);}
+  try {const file=await readFile(target);response.setHeader('Content-Type',path.endsWith('.wasm')?'application/wasm':'application/javascript');response.end(file);}
   catch {network.push({path,status:404});response.writeHead(404).end();}
 });
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -183,7 +324,11 @@ try {
   const record=JSON.stringify({ref,scenario,throttle,network,errors,games});
   if(output) writeFileSync(output,record+'\n');
   else console.log(record);
-  const decisions=games.flatMap(game=>game.outputs);
+  if(scenario==='stockfish') {
+    const usable=games.rows.filter(row=>row.used==='stockfish19'&&row.valid&&row.detail.crossWorld>=2);
+    if(usable.length<2) throw new Error('Expected multiple real Stockfish cross-world decisions');
+  }
+  const decisions=derived?[]:games.flatMap(game=>game.outputs);
   if(scenario==='95'||scenario==='games'||/^m[12]p\d+$/.test(scenario)) {
     const failures=decisions.filter(row=>row.fallback||row.error||row.depth===0&&!['TACTICAL_SHORTCUT','FORCED_LEGAL_MOVE','PROVEN_MATE'].includes(row.source));
     const expected=scenario==='95'?95:scenario==='games'?undefined:1;

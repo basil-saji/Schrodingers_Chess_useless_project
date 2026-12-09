@@ -14,6 +14,10 @@ export default defineConfig({
       name: 'schrodinger-deployment-identity',
       apply: 'build',
       generateBundle() {
+        this.emitFile({type:'asset',fileName:'stockfish-19.COPYING.txt',source:build.stockfishLicense});
+        this.emitFile({type:'asset',fileName:'stockfish-19.SOURCE.md',source:build.stockfishSource});
+        this.emitFile({type:'asset',fileName:'stockfish-js-19.0.1-source.tar.gz',source:build.stockfishArchive});
+        this.emitFile({type:'asset',fileName:'nn-61e7af4bb97d.nnue',source:build.stockfishNetwork});
         this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify({
           ...build.identity, branch: build.branch,
         })});
@@ -32,6 +36,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {globPatterns:['**/*.{js,css,html,ico,png,svg,webmanifest,wasm,txt,md}']},
       manifest: {
         name: "Schrödinger's Chess",
         short_name: 'Schrodinger Chess',
