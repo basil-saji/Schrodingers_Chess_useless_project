@@ -13,6 +13,7 @@ export type MultiplayerPrivateState = {
 export type MultiplayerSession = MultiplayerPrivateState & { gameId: string; joinCode: string; token: string; side: Side; stateVersion: number };
 
 async function invoke(body: Record<string, unknown>) {
+  if (!supabase) throw new Error('Multiplayer needs Supabase configuration. Copy .env.example to .env.local and set the project URL and key.');
   const result = await supabase.functions.invoke('multiplayer', { body });
   if (result.error) {
     let message = result.error.message;

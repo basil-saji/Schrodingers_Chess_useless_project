@@ -10,9 +10,12 @@ import {
   createBeliefs,
   evaluateChampion,
   toPublicState,
+  updateBeliefs,
   royal,
   search,
   sampledWorlds,
+  moveKey,
+  positionHash,
   zobristHash,
   type CastlingRights,
   type GameState,
@@ -20,6 +23,7 @@ import {
   type Power,
   type Side,
 } from './engine';
+import { benchmarkBeliefs, benchmarkSafety } from '../ai/benchmark';
 
 const rights: CastlingRights = {
   white: { kingSide: true, queenSide: true },
@@ -33,6 +37,219 @@ function piece(id: string, side: Side, power: Power, row: number, col: number, v
 function state(pieces: Piece[], turn: Side = 'white'): GameState {
   return { pieces, turn, history: [], castling: structuredClone(rights), status: 'playing', moveNumber: 1 };
 }
+
+describe('single-player threat response', () => {
+  it('moves an attacked queen to safety when there is no time for deeper search', async () => {
+    const game = state([
+      piece('black-royal', 'black', 'king', 0, 0, 'pawn'),
+      piece('black-queen', 'black', 'queen', 3, 3, 'knight'),
+      piece('white-rook', 'white', 'rook', 3, 7, 'pawn'),
+      piece('white-royal', 'white', 'king', 4, 7, 'bishop'),
+    ], 'black');
+    const beliefs = { ...createBeliefs(game, 'black'), 'white-rook': ['rook'] as Power[], 'white-royal': ['king'] as Power[] };
+    const { selectedMove } = await chooseAiMoveReport(toPublicState(game, 'black'), beliefs, { timeBudgetMs: 0 });
+    expect(selectedMove).not.toBeNull();
+    const next = applyMove(game, selectedMove!)!;
+    const queen = next.pieces.find(unit => unit.id === 'black-queen')!;
+    expect(allLegalMoves(next, 'white').some(move => move.to.row === queen.square.row && move.to.col === queen.square.col)).toBe(false);
+  });
+
+  it('takes an exposed attacker after observing its actual move', async () => {
+    const previous = state([
+      piece('black-royal', 'black', 'king', 0, 0, 'pawn'),
+      piece('black-queen', 'black', 'queen', 3, 3, 'knight'),
+      piece('white-attacker', 'white', 'rook', 1, 7, 'pawn'),
+      piece('white-royal', 'white', 'king', 6, 7, 'bishop'),
+    ]);
+    const game = applyMove(previous,{from:{row:1,col:7},to:{row:3,col:7}})!;
+    const initial = {...createBeliefs(previous,'black'),'white-royal':['king'] as Power[]};
+    const publicState = toPublicState(game,'black');
+    const beliefs = updateBeliefs(initial,toPublicState(previous,'black'),publicState);
+    expect(beliefs['white-attacker']).toEqual(['rook','queen']);
+    const report = await chooseAiMoveReport(publicState,beliefs,{timeBudgetMs:0});
+    expect(report.selectedMove).toEqual({from:{row:3,col:3},to:{row:3,col:7}});
+  });
+
+  it('passes up a hanging piece when the capture allows mate in one', async () => {
+    const game = state([
+      piece('black-royal','black','king',0,0,'pawn'),
+      piece('black-rook','black','rook',0,7,'knight'),
+      piece('white-royal','white','king',2,2,'bishop'),
+      piece('white-queen','white','queen',2,1,'pawn'),
+      piece('white-bait','white','knight',7,7,'rook'),
+    ], 'black');
+    const allowsMate=(position:GameState)=>allLegalMoves(position,'white')
+      .some(reply=>applyMove(position,reply)?.reason==='Checkmate');
+    const takingBait=applyMove(game,{from:{row:0,col:7},to:{row:7,col:7}})!;
+    expect(allowsMate(takingBait)).toBe(true);
+    const beliefs={...createBeliefs(game,'black'),'white-royal':['king'] as Power[],
+      'white-queen':['queen'] as Power[],'white-bait':['knight'] as Power[]};
+    const report=await chooseAiMoveReport(toPublicState(game,'black'),beliefs,{timeBudgetMs:0});
+    expect(report.selectedMove).not.toBeNull();
+    expect(allowsMate(applyMove(game,report.selectedMove!)!)).toBe(false);
+  });
+
+  it('does not confuse a rook moving two squares with castling', () => {
+    const previous = state([
+      piece('white-royal','white','king',7,0),
+      piece('white-mover','white','rook',4,4,'king'),
+      piece('black-royal','black','king',0,0),
+    ]);
+    const game = applyMove(previous,{from:{row:4,col:4},to:{row:4,col:6}})!;
+    const beliefs = updateBeliefs(createBeliefs(previous,'black'),toPublicState(previous,'black'),toPublicState(game,'black'));
+    expect(beliefs['white-mover']).toEqual(['rook','queen']);
+  });
+
+  it('updates an observed promotion to the publicly chosen power', () => {
+    const previous = state([
+      piece('white-royal','white','king',7,0),
+      piece('white-promoter','white','pawn',1,4,'rook'),
+      piece('black-royal','black','king',0,0),
+    ]);
+    const game = applyMove(previous,{from:{row:1,col:4},to:{row:0,col:4},promotion:'knight'})!;
+    const publicState = toPublicState(game,'black');
+    const beliefs = updateBeliefs(createBeliefs(previous,'black'),toPublicState(previous,'black'),publicState);
+    expect(publicState.pieces.find(unit=>unit.id==='white-promoter')?.power).toBeUndefined();
+    expect(beliefs['white-promoter']).toEqual(['knight']);
+  });
+
+  it('keeps authoritative repetition records out of the AI view', () => {
+    const game = createGame();
+    expect(game.positionCounts).toBeDefined();
+    expect(toPublicState(game, 'black')).not.toHaveProperty('positionCounts');
+    expect(toPublicState(game, 'black').castling).not.toHaveProperty('white');
+    expect(toPublicState(game, 'black')).not.toHaveProperty('halfMoveClock');
+  });
+
+  it('produces the same worker input and rankings after an unobserved human royal swap', async () => {
+    const game=state([
+      piece('bk','black','king',0,0,'bishop'), piece('br','black','rook',1,1,'pawn'),
+      piece('w1','white','king',7,7,'pawn'), piece('w2','white','rook',6,5,'king'),
+    ],'black');
+    const swapped={...game,halfMoveClock:99,positionCounts:{hidden:2},pieces:game.pieces.map(unit=>
+      unit.id==='w1'?{...unit,power:'rook' as const}:unit.id==='w2'?{...unit,power:'king' as const}:unit)};
+    const input=(position:GameState)=>structuredClone({view:toPublicState(position,'black'),beliefs:createBeliefs(position,'black')});
+    const original=input(game), alternative=input(swapped);
+    expect(original).toEqual(alternative);
+    const rank=async ({view,beliefs}:typeof original)=>
+      (await chooseAiMoveReport(view,beliefs,{random:()=>0.42,timeBudgetMs:0})).finalCandidateScores;
+    expect(await rank(original)).toEqual(await rank(alternative));
+  });
+});
+
+describe('advanced search regressions', () => {
+  const exact=(game:GameState)=>Object.assign(createBeliefs(game,game.turn),Object.fromEntries(
+    game.pieces.filter(unit=>unit.side!==game.turn).map(unit=>[unit.id,[unit.power]])));
+  const seeded=(seed:number)=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+  const sq=(name:string)=>({row:8-Number(name[1]),col:'abcdefgh'.indexOf(name[0])});
+  const move=(from:string,to:string)=>({from:sq(from),to:sq(to)});
+
+  it('preserves all promotion branches and underpromotes to avoid stalemate', async () => {
+    const game=state([piece('bk','black','king',3,0),piece('bp','black','pawn',6,1,'bishop'),
+      piece('wk','white','king',5,0)],'black');
+    const promotion=move('b2','b1');
+    expect(applyMove(game,{...promotion,promotion:'queen'})?.reason).toBe('Stalemate');
+    const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:65,random:seeded(42)});
+    const branches=report.finalCandidateScores.filter(({move:m})=>moveKey({...m,promotion:undefined})===moveKey(promotion));
+    expect(new Set(branches.map(({move:m})=>m.promotion))).toEqual(new Set(['queen','rook','bishop','knight']));
+    expect(report.selectedMove).toEqual({...promotion,promotion:'rook'});
+    expect(applyMove(game,report.selectedMove!)?.pieces.find(unit=>unit.id==='bp')?.visual).toBe('bishop');
+  });
+
+  it('reconstructs repetition and avoids taking the draw while a rook ahead', async () => {
+    let game=state([piece('bk','black','king',2,2),piece('br','black','rook',3,3),
+      piece('wk','white','king',7,7)],'white');
+    game.castling={white:{kingSide:false,queenSide:false},black:{kingSide:false,queenSide:false}};
+    for(const [from,to] of [['h1','h2'],['d5','d4'],['h2','h1'],['d4','d5'],['h1','h2'],['d5','d4'],['h2','h1']]) {
+      game=applyMove(game,move(from,to))!;
+    }
+    const drawing=move('d4','d5'), view=toPublicState(game,'black'), beliefs=exact(game);
+    const [world]=sampledWorlds(view,beliefs,1,seeded(22));
+    expect(world.halfMoveClock).toBe(7);
+    expect(applyMove(world,drawing)?.reason).toBe('Draw by Threefold Repetition');
+    expect(applyMove(game,drawing)?.reason).toBe('Draw by Threefold Repetition');
+    const report=await chooseAiMoveReport(view,beliefs,{timeBudgetMs:0,random:seeded(22)});
+    expect(report.finalCandidateScores.find(candidate=>moveKey(candidate.move)===moveKey(drawing))?.evidence?.draws).toBe(3);
+    expect(applyMove(game,report.selectedMove!)?.status).toBe('playing');
+  });
+
+  it('calculates different reversible clocks for indistinguishable pawn and rook moves', () => {
+    const previous=state([piece('bk','black','king',0,6),piece('br','black','rook',1,5),
+      piece('wk','white','king',7,7),piece('wx','white','rook',4,0,'pawn')]);
+    const game=applyMove(previous,move('a4','a5'))!;
+    const view=toPublicState(game,'black');
+    const beliefs={...exact(game),wx:['pawn','rook'] as Power[],
+      probabilities:{wx:{pawn:0.5,rook:0.5},wk:{king:1}}};
+    const worlds=sampledWorlds(view,beliefs,24,seeded(910));
+    expect(new Set(worlds.map(world=>world.halfMoveClock))).toEqual(new Set([0,1]));
+    for(const world of worlds) {
+      expect(world.positionCounts?.[positionHash(world)]).toBe(1);
+      expect(world.halfMoveClock).toBe(world.pieces.find(unit=>unit.id==='wx')?.power==='pawn'?0:1);
+    }
+  });
+
+  it('reconstructs a 99-ply reversible history from public moves alone', () => {
+    let game=state([piece('bk','black','king',0,7),piece('br','black','rook',0,1),
+      piece('wk','white','king',7,0),piece('wr','white','rook',7,4)],'black');
+    game.castling={white:{kingSide:false,queenSide:false},black:{kingSide:false,queenSide:false}};
+    const circuits={black:['b8','c8','d8','d7','d6','d5','c5','b5','b6','b7'],
+      white:['e1','f1','g1','g2','g3','f3','e3','e2']};
+    for(let ply=0;ply<99;ply++) {
+      const circuit=circuits[game.turn], offset=Math.floor(ply/2);
+      game=applyMove(game,move(circuit[offset%circuit.length],circuit[(offset+1)%circuit.length]))!;
+      expect(game.status).toBe('playing');
+    }
+    const [world]=sampledWorlds(toPublicState(game,game.turn),exact(game),1,seeded(42));
+    expect(world.halfMoveClock).toBe(99);
+    const quiet=allLegalMoves(world,world.turn).find(intent=>applyMove(world,intent)?.reason==='Draw by 50-Move Rule');
+    expect(quiet).toBeDefined();
+    expect(applyMove(game,quiet!)?.reason).toBe('Draw by 50-Move Rule');
+  });
+
+  it('ranks a quiet knight fork and advances a pawn that wins the promotion race', async () => {
+    const fork=state([piece('bk','black','king',0,7),piece('bn','black','knight',2,2),
+      piece('wk','white','king',7,7),piece('wr','white','rook',6,0),piece('wq','white','queen',5,3)],'black');
+    const first=await chooseAiMoveReport(toPublicState(fork,'black'),exact(fork),{timeBudgetMs:0,random:seeded(42)});
+    expect(first.selectedMove).toEqual(move('c6','b4'));
+    const after=applyMove(fork,first.selectedMove!)!;
+    expect(after.lastMove?.capturedPieceId).toBeUndefined();
+    expect(inCheck(after,'white')).toBe(false);
+
+    const race=state([piece('bk','black','king',0,0),piece('bp','black','pawn',5,1),
+      piece('wk','white','king',7,7),piece('wp','white','pawn',2,6)],'black');
+    const second=await chooseAiMoveReport(toPublicState(race,'black'),exact(race),{timeBudgetMs:100,random:seeded(42)});
+    expect(second.selectedMove).toEqual(move('b3','b2'));
+  });
+
+  it('keeps an absolutely pinned attacker out of the ranked intents', async () => {
+    const game=state([piece('bk','black','king',0,4),piece('bn','black','knight',2,4),
+      piece('wk','white','king',7,7),piece('wr','white','rook',7,4),piece('wq','white','queen',3,2)],'black');
+    const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:0,random:seeded(42)});
+    expect(report.finalCandidateScores.some(candidate=>moveKey(candidate.move)===moveKey(move('e6','c5')))).toBe(false);
+  });
+
+  it('adjudicates a short forced mate before heuristic endgame ordering', async () => {
+    const game=state([piece('bk','black','king',5,5),piece('bq','black','queen',6,4),
+      piece('wk','white','king',7,6)],'black');
+    const report=await chooseAiMoveReport(toPublicState(game,'black'),exact(game),{timeBudgetMs:65,random:seeded(42)});
+    expect(report.finalCandidateScores[0]?.evidence?.forcedMatePlies).toBe(1);
+    expect(applyMove(game,report.selectedMove!)?.reason).toBe('Checkmate');
+  });
+
+  it('reduces avoidable loss on the fixed safety scenarios and avoids the mating reply', async () => {
+    const records=await benchmarkSafety();
+    const losses=(mode:'baseline'|'stronger')=>records.reduce((sum,item)=>sum+item[mode].avoidableLoss,0);
+    expect(losses('stronger')).toBeLessThan(losses('baseline'));
+    expect(records.every(item=>!item.stronger.allowedImmediateMate)).toBe(true);
+  });
+
+  it('keeps the actual power in the candidate set across seeded public histories', async () => {
+    const {retained,samples,brier,priorBrier}=await benchmarkBeliefs();
+    expect(samples).toBeGreaterThan(100);
+    expect(retained).toBe(samples);
+    expect(brier).toBeLessThan(priorBrier);
+  });
+});
 
 describe('Schrödinger special rules', () => {
   it('creates exactly one independent randomized power permutation per side', () => {
@@ -266,7 +483,7 @@ describe('Schrödinger special rules', () => {
       piece('black-royal', 'black', 'king', 0, 7), piece('black-queen', 'black', 'queen', 3, 3),
       piece('white-royal', 'white', 'king', 7, 7), piece('white-rook', 'white', 'rook', 6, 0),
     ], 'black');
-    const context = { deadline: performance.now() + 10000, table: new Map<number, number>(), timedOut: false, aiSide: 'black' as Side, killers: new Map<number, string[]>(), history: new Map<string, number>() };
+    const context = { deadline: performance.now() + 10000, table: new Map<string, number>(), timedOut: false, aiSide: 'black' as Side, killers: new Map<number, string[]>(), history: new Map<string, number>() };
     const rootScore = search(game, 1, -Infinity, Infinity, context, 0);
     const deeperScore = search(game, 1, -Infinity, Infinity, context, 4);
     expect(rootScore).toBeGreaterThan(500000);

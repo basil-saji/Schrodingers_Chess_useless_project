@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { allLegalMoves, applyMove, createGame, forfeitGame, type GameState, type Piece } from './engine';
+import { allLegalMoves, applyAiIntent, applyMove, chooseAiMoveReport, createBeliefs, createGame, forfeitGame, toPublicState, type GameState, type Piece } from './engine';
+import { explainAiMove } from '../ai/searchExplanation';
 import { buildGameExport, getGameOverBoardPieces, revealPieces } from './export';
 
 describe('game debug export', () => {
+  it('exports the actual fallback move and explanation only once the game has ended', async () => {
+    const game=createGame(()=>0.3);
+    const view=toPublicState(game,game.turn);
+    const report=await chooseAiMoveReport(view,createBeliefs(game,game.turn),{timeBudgetMs:0,random:()=>0.5});
+    const accepted=applyAiIntent(game,view,[])!;
+    const explanation=explainAiMove(report,accepted.next.lastMove!,1,accepted.fallback);
+    const options={humanSide:'black' as const,aiSide:'white' as const,explanations:[explanation]};
+    expect(buildGameExport(accepted.next,options)).not.toContain('AI Move Explanations');
+    const final=forfeitGame(accepted.next,'white');
+    const exported=buildGameExport(final,options);
+    expect(exported).toContain('## AI Move Explanations');
+    expect(exported).toContain('Rules-engine fallback');
+    const printed=(square:Piece['square'])=>`${'abcdefgh'[square.col]}${8-square.row}`;
+    expect(exported).toContain(`Ply 1, ${printed(explanation.move.from)} → ${printed(explanation.move.to)}`);
+    expect(buildGameExport(final,{...options,explanations:[]})).not.toContain('AI Move Explanations');
+  });
   it('keeps initialization squares and exports both sides with actual powers', () => {
     const game = createGame(() => 0.1);
     expect(game.initialPieces).toHaveLength(32);

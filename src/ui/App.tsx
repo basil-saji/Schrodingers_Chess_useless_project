@@ -1,63 +1,225 @@
-import { useEffect, useRef, useState } from 'react';
-import { allLegalMoves, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, toPublicState, updateBeliefs, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { applyAiIntent, applyMove, chooseAiMoveReport, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, toPublicState, updateBeliefs, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
+import { MatchMoveTable, MatchView } from './MatchView';
+import { ChessPiece } from './ChessPiece';
+import { createSoundPlayer, moveCue } from './gameSound';
 
-const glyph: Record<string,string> = { king:'♔', queen:'♕', rook:'♖', bishop:'♗', knight:'♘', pawn:'♙' };
-const powerLabel: Record<Power,string> = { pawn:'Pawn', knight:'Knight', bishop:'Bishop', rook:'Rook', queen:'Queen', king:'King' };
 const files = 'abcdefgh';
+const previewPosition: Record<number, [Power, Side]> = {
+  6:['king','black'], 9:['pawn','black'], 13:['rook','black'], 14:['pawn','black'],
+  19:['knight','black'], 21:['pawn','black'], 26:['bishop','black'], 28:['pawn','black'],
+  34:['pawn','white'], 37:['knight','white'], 42:['queen','white'], 44:['pawn','white'],
+  48:['pawn','white'], 53:['pawn','white'], 54:['pawn','white'], 56:['rook','white'], 62:['king','white'],
+};
 const other = (side: Side): Side => side === 'white' ? 'black' : 'white';
 const same = (a:{row:number;col:number},b:{row:number;col:number}) => a.row === b.row && a.col === b.col;
 const squareName = (s:{row:number;col:number}) => `${files[s.col]}${8-s.row}`;
-const formatTime = (seconds:number) => `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
 
 export function App() {
+  const [sound] = useState(createSoundPlayer);
+  const [muted, setMuted] = useState(() => {
+    try { return localStorage.getItem('schrodinger-sound-muted') === 'true'; }
+    catch { return false; }
+  });
   const [screen,setScreen] = useState<'landing'|'game'|'over'|'multiplayer'>('landing');
   const [game,setGame] = useState<GameState|null>(null);
   const [playerSide,setPlayerSide] = useState<Side>('white');
-  const [initialPieces,setInitialPieces] = useState<Piece[]>([]);
+  const [opening,setOpening] = useState<GameState|null>(null);
   const [beliefs,setBeliefs] = useState<BeliefState|null>(null);
   const [selected,setSelected] = useState<Piece|null>(null);
   const [moves,setMoves] = useState<Move['to'][]>([]);
   const [thinking,setThinking] = useState(false);
-  const [elapsed,setElapsed] = useState(0);
-  const [animation,setAnimation] = useState(0);
   const [promotionMove,setPromotionMove] = useState<Move|null>(null);
-  const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply: number }>>([]);
+  const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply:number; explanation?:SearchExplanation }>>([]);
   const workerRef = useRef<Worker|null>(null);
+  const cancelAiRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
-  const historyScrollRef = useRef<HTMLDivElement|null>(null);
 
-  const createWorker = () => { const worker = new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' }); workerRef.current = worker; };
-  const terminateWorker = () => { workerRef.current?.terminate(); workerRef.current = null; };
+  useEffect(() => {
+    sound.setEnabled(!muted);
+  }, [sound, muted]);
+  useEffect(() => {
+    window.addEventListener('pointerdown', sound.unlock);
+    window.addEventListener('keydown', sound.unlock);
+    return () => {
+      window.removeEventListener('pointerdown', sound.unlock);
+      window.removeEventListener('keydown', sound.unlock);
+      sound.close();
+    };
+  }, [sound]);
+  const soundControl = (
+    <button type="button" className="game-button sound-toggle" aria-label="Game sound" aria-pressed={!muted}
+      onClick={() => {
+        const next = !muted;
+        setMuted(next);
+        sound.setEnabled(!next);
+        if (!next) { sound.unlock(); sound.play('move'); }
+        try { localStorage.setItem('schrodinger-sound-muted', String(next)); } catch { /* Session setting still applies. */ }
+      }}>
+      Sound <span>{muted ? 'Off' : 'On'}</span>
+    </button>
+  );
+
+  const terminateWorker = () => {
+    cancelAiRef.current?.();
+    workerRef.current?.terminate();
+    workerRef.current = null;
+  };
   const exitToMenu = () => { epochRef.current += 1; terminateWorker(); setThinking(false); setScreen('landing'); };
   const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; terminateWorker(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
-  useEffect(() => { mountedRef.current = true; createWorker(); return () => { mountedRef.current = false; epochRef.current += 1; terminateWorker(); }; }, []);
-  useEffect(() => { if (screen !== 'game') { epochRef.current += 1; terminateWorker(); setThinking(false); } }, [screen]);
-  useEffect(() => { const node = historyScrollRef.current; if (node) node.scrollTop = node.scrollHeight; }, [game?.history.length]);
-  useEffect(() => { if (import.meta.env.DEV && screen === 'game' && game) { const humanKing = game.pieces.find(piece => piece.side === playerSide && piece.power === 'king'); console.debug('[singleplayer check]', { playerSide, inCheck: inCheck(game, playerSide), kingSquare: humanKing?.square }); } }, [game, playerSide, screen]);
-  useEffect(() => { if (screen !== 'game' || game?.status !== 'playing') return; const timer = window.setInterval(() => setElapsed(value => value + 1),1000); return () => window.clearInterval(timer); }, [screen,game?.status]);
-  useEffect(() => { if (screen !== 'game' || !game) return; const panel=document.querySelector<HTMLElement>('.game-layout > .side-panel'); if (!panel) return; panel.classList.add('singleplayer-side-panel'); const controls=document.createElement('div'); controls.className='gameplay-controls'; const exportButton=document.createElement('button'); exportButton.className='secondary-button'; exportButton.textContent='EXPORT GAME'; exportButton.onclick=()=>downloadGameExport(game,{humanSide:playerSide,aiSide:other(playerSide),telemetry}); const forfeitButton=document.createElement('button'); forfeitButton.className='resign-button'; forfeitButton.textContent='FORFEIT'; forfeitButton.onclick=forfeit; controls.append(exportButton,forfeitButton); panel.appendChild(controls); return () => { controls.remove(); panel.classList.remove('singleplayer-side-panel'); }; }, [screen,game,playerSide,telemetry]);
-  useEffect(() => { document.documentElement.style.setProperty('--single-game-timer', JSON.stringify(screen === 'game' ? `LIVE ${formatTime(elapsed)}` : '')); return () => { document.documentElement.style.removeProperty('--single-game-timer'); }; }, [screen,elapsed]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; epochRef.current += 1; terminateWorker(); };
+  }, []);
+  useEffect(() => {
+    if (screen !== 'game') { epochRef.current += 1; terminateWorker(); }
+  }, [screen]);
+  useEffect(() => {
+    if (screen !== 'game' || game?.status !== 'over') return;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const timer = window.setTimeout(() => setScreen('over'), reducedMotion ? 0 : 230);
+    return () => window.clearTimeout(timer);
+  }, [screen, game?.status]);
 
-  const finish = (next:GameState) => { if (!mountedRef.current) return; setGame(next); setSelected(null); setMoves([]); setPromotionMove(null); if (next.lastMove) setAnimation(value => value + 1); if (next.status === 'over') setScreen('over'); };
-  const start = () => { epochRef.current += 1; terminateWorker(); createWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(next,aiSide); setPlayerSide(side); setGame(next); setInitialPieces(next.pieces); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setElapsed(0); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
-  const requestAiMove = (state:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState) => new Promise<AiSearchReport|null>((resolve,reject) => { const worker=workerRef.current; if (!worker) { resolve(null); return; } const onMessage=(event:MessageEvent<AiSearchReport>)=>{worker.removeEventListener('message',onMessage);worker.removeEventListener('error',onError);resolve(event.data);}; const onError=(event:ErrorEvent)=>{worker.removeEventListener('message',onMessage);worker.removeEventListener('error',onError);reject(event.error??new Error(event.message));}; worker.addEventListener('message',onMessage);worker.addEventListener('error',onError);worker.postMessage({publicState:JSON.parse(JSON.stringify(state)),beliefs:JSON.parse(JSON.stringify(currentBeliefs))}); });
-  const makeAiMove = (current:GameState,currentBeliefs:BeliefState,aiSide:Side) => { setThinking(true); const epoch=epochRef.current; window.setTimeout(() => { let settled=false; let timer=0; const complete=(report:AiSearchReport|null)=>{if(settled||epoch!==epochRef.current)return;settled=true;window.clearTimeout(timer);if(report){setTelemetry(items=>[...items,{...report,ply:current.history.length+1}]);}const proposed=report?.selectedMove??null;let next=proposed?applyMove(current,proposed):null;if(!next){const fallback=allLegalMoves(current,aiSide)[0];next=fallback?applyMove(current,fallback):current;}finish(next??current);if(mountedRef.current)setThinking(false);}; timer=window.setTimeout(()=>complete(null),2200); requestAiMove(toPublicState(current,aiSide),currentBeliefs).then(complete).catch(()=>complete(null)); },16); };
+  const finish = (next:GameState, listener = playerSide) => {
+    if (!mountedRef.current || next === game) return;
+    const move = next.reason === 'Forfeit' ? undefined : next.lastMove;
+    if (move) sound.play(moveCue(move, next.turn !== listener));
+    const checked = !!move && inCheck(next, next.turn);
+    if (checked) sound.play('check', move?.promotion ? .32 : .095);
+    if (next.status === 'over') {
+      const endDelay = move?.promotion ? .48 : checked ? .29 : move ? .12 : 0;
+      sound.play(next.winner ? next.winner === listener ? 'win' : 'loss' : 'draw', endDelay);
+    }
+    setGame(next);
+    setSelected(null);
+    setMoves([]);
+    setPromotionMove(null);
+    if (next.reason === 'Forfeit') setScreen('over');
+  };
+  const start = () => { sound.unlock(); sound.play('start'); epochRef.current += 1; terminateWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide); setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
+  const requestAiMove = (publicState:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState) => new Promise<AiSearchReport|null>(resolve => {
+    try {
+      workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const worker = workerRef.current;
+    const settle = (report:AiSearchReport|null) => {
+      window.clearTimeout(timer);
+      worker.removeEventListener('message',onMessage);
+      worker.removeEventListener('error',onError);
+      cancelAiRef.current = null;
+      if (!report) {
+        worker.terminate();
+        workerRef.current = null;
+      }
+      resolve(report);
+    };
+    const onMessage = (event:MessageEvent<AiSearchReport>) => settle(event.data);
+    const onError = () => settle(null);
+    const timer = window.setTimeout(onError, 2400);
+    cancelAiRef.current = onError;
+    worker.addEventListener('message',onMessage);
+    worker.addEventListener('error',onError);
+    try { worker.postMessage({publicState,beliefs:currentBeliefs}); }
+    catch { settle(null); }
+  });
+
+  const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side) => {
+    setThinking(true);
+    const epoch=epochRef.current;
+    const publicState=toPublicState(current,aiSide);
+    const report=await requestAiMove(publicState,currentBeliefs);
+    if (epoch!==epochRef.current) return;
+    const analysis=report??await chooseAiMoveReport(publicState,currentBeliefs,{timeBudgetMs:0});
+    if (epoch!==epochRef.current) return;
+    const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move));
+    if (accepted) {
+      const move=accepted.next.lastMove!;
+      const ply=accepted.next.history.length;
+      const explanation=SEARCH_EXPLANATIONS_ENABLED?explainAiMove(analysis,move,ply,accepted.fallback):undefined;
+      setTelemetry(items=>[...items,{...analysis,selectedMove:move,ply,explanation}]);
+      finish(accepted.next, other(aiSide));
+    }
+    setThinking(false);
+  };
   const continueAfterHuman = (next:GameState,previous:GameState) => { if (!beliefs) return; const aiSide=other(playerSide); const revised=updateBeliefs(beliefs,toPublicState(previous,aiSide),toPublicState(next,aiSide)); setBeliefs(revised); finish(next); if (next.status === 'playing') makeAiMove(next,revised,aiSide); };
   const choosePromotion = (power:Power) => { if (!game||!promotionMove) return; const next=applyMove(game,{...promotionMove,promotion:power}); if(next)continueAfterHuman(next,game); };
-  const clickSquare = (row:number,col:number) => { if(!game||!beliefs||game.status==='over'||thinking||game.turn!==playerSide||promotionMove)return; const piece=game.pieces.find(item=>same(item.square,{row,col})); if(selected){const destination={row,col};if(moves.some(square=>same(square,destination))){const move={from:selected.square,to:destination};setSelected(null);setMoves([]);if(selected.power==='pawn'&&(row===0||row===7)){setPromotionMove(move);return;}const next=applyMove(game,move);if(next)continueAfterHuman(next,game);return;}if(piece?.side===playerSide){setSelected(piece);setMoves(legalMoves(game,piece));}else{setSelected(null);setMoves([]);}}else if(piece?.side===playerSide){setSelected(piece);setMoves(legalMoves(game,piece));} };
+  const clickSquare = (row:number,col:number) => {
+    if (!game || !beliefs || game.status === 'over' || thinking || game.turn !== playerSide || promotionMove) return;
+    const destination = {row,col};
+    const piece = game.pieces.find(item => same(item.square,destination));
+    if (selected && moves.some(square => same(square,destination))) {
+      const move = {from:selected.square,to:destination};
+      setSelected(null);
+      setMoves([]);
+      if (selected.power === 'pawn' && (row === 0 || row === 7)) {
+        setPromotionMove(move);
+        return;
+      }
+      const next = applyMove(game,move);
+      if (next) continueAfterHuman(next,game);
+      else sound.play('illegal');
+    } else if (piece?.side === playerSide) {
+      setSelected(piece);
+      setMoves(legalMoves(game,piece));
+    } else if (selected) {
+      sound.play('illegal');
+      setSelected(null);
+      setMoves([]);
+    }
+  };
 
-  if(screen==='landing')return <main className="landing-screen"><section className="landing-card"><div className="brand-mark">♞</div><p className="eyebrow">Human versus AI · Hidden powers</p><h1>Schrödinger&apos;s<br/><em>Chess</em></h1><p className="landing-copy">Every piece looks familiar.<br/>Nothing moves the way you expect.</p><div className="mode-buttons"><button className="primary-button" onClick={start}>SINGLEPLAYER <span>→</span></button><button className="secondary-button" onClick={()=>setScreen('multiplayer')}>MULTIPLAYER <span>↔</span></button></div></section></main>;
-  if(screen==='multiplayer')return <MultiplayerGame onExit={exitToMenu}/>;
-  if(!game)return null;
-  if(screen==='over')return <GameOverReveal game={game} playerSide={playerSide} onPlay={start} onExport={()=>downloadGameExport(game,{humanSide:playerSide,aiSide:other(playerSide),telemetry})}/>;
-  const aiSide=other(playerSide); const captured=initialPieces.filter(initial=>!game.pieces.some(piece=>piece.id===initial.id)); const capturedBy=(side:Side)=>captured.filter(piece=>piece.side===side); const selectedId=selected?.id;
-  return <main className="app-shell"><header className="topbar"><button className="mini-brand" onClick={exitToMenu}>♞ <span>Schrödinger&apos;s Chess</span></button><div className="top-status"><span className="live-dot"/> LIVE GAME</div><button className="icon-button" onClick={exitToMenu}>×</button></header><div className="game-layout"><section className="board-column"><div className="mobile-title"><span>{game.turn===playerSide?'Your turn':'AI is thinking'}</span><small>Game {game.moveNumber}</small></div><PlayerBar side={aiSide} name="Schrödinger AI" captured={capturedBy(playerSide)} thinking={thinking}/><div className="board-wrap"><div className="chess-board">{Array.from({length:64},(_,index)=>{const displayRow=Math.floor(index/8),displayCol=index%8,row=playerSide==='white'?displayRow:7-displayRow,col=playerSide==='white'?displayCol:7-displayCol,destination={row,col},piece=game.pieces.find(item=>same(item.square,destination)),isMove=moves.some(square=>same(square,destination)),isLast=!!game.lastMove&&(same(game.lastMove.from,destination)||same(game.lastMove.to,destination)),isCheck=!!(piece&&piece.side===playerSide&&piece.power==='king'&&inCheck(game,playerSide)),arrived=!!(piece&&game.lastMove&&same(piece.square,game.lastMove.to)),isSelected=!!(selectedId&&piece&&selectedId===piece.id);return <button key={index} className={`square ${(displayRow+displayCol)%2?'dark':'light'} ${isSelected?'selected':''} ${isLast?'last-move':''} ${isCheck?'in-check':''}`} onClick={()=>clickSquare(row,col)} aria-label={squareName(destination)}>{piece&&<span key={`${piece.id}-${arrived?animation:0}`} className={`piece ${piece.side} ${arrived&&animation?'piece-arrival':''}`}>{glyph[piece.visual]}</span>}{isMove&&<span className={piece?'capture-ring':'move-dot'}/>}<span className="coord file">{displayRow===7&&files[col]}</span><span className="coord rank">{displayCol===0&&8-row}</span></button>;})}</div></div><PlayerBar side={playerSide} name="You" captured={capturedBy(aiSide)} thinking={false}/></section><aside className="side-panel"><div className="side-heading"><div><span className="eyebrow">Game in progress</span><h2>{game.turn===playerSide?'Your turn':'AI turn'}</h2></div><div className="turn-pill">{formatTime(elapsed)}</div></div><section className="history-panel"><div className="panel-title">MOVE HISTORY</div><div className="history-scroll-container" ref={historyScrollRef}><table className="history-table"><thead><tr><th>#</th><th>White</th><th>Black</th></tr></thead><tbody>{Array.from({length:Math.ceil(game.history.length/2)},(_,turn)=><tr key={turn}><td>{turn+1}</td><td>{game.history[turn*2]?`${squareName(game.history[turn*2].from)} → ${squareName(game.history[turn*2].to)}`:''}</td><td>{game.history[turn*2+1]?`${squareName(game.history[turn*2+1].from)} → ${squareName(game.history[turn*2+1].to)}`:''}</td></tr>)}</tbody></table>{game.history.length===0&&<p className="empty-panel">Game begins</p>}</div></section><div className="hint-card"><span className="hint-icon">◌</span><div><strong>Trust your eyes less.</strong><p>Your pieces know their powers. The opponent&apos;s pieces are a mystery.</p></div></div><button className="resign-button" onClick={exitToMenu}>EXIT GAME</button></aside></div>{promotionMove&&<div className="promotion-modal" role="dialog" aria-label="Choose promotion power"><div className="promotion-card"><span className="eyebrow">Promotion</span><h2>Choose a movement power</h2><div className="promotion-options">{(['queen','rook','bishop','knight'] as Power[]).map(power=><button key={power} onClick={()=>choosePromotion(power)}>{glyph[power]}<span>{power}</span></button>)}</div></div></div>}</main>;
+  if (screen === 'landing') return (
+    <main className="match-home">
+      <div className="home-arena">
+        <div className="home-preview chesscom-board" aria-hidden="true">
+          {Array.from({length:64}, (_, index) => {
+            const unit = previewPosition[index];
+            return <div key={index} className={index === 37 || index === 47 ? 'preview-last' : undefined}>
+              {unit && <ChessPiece type={unit[0]} side={unit[1]} />}
+            </div>;
+          })}
+        </div>
+        <section className="match-home-card" aria-labelledby="game-title">
+          <h1 id="game-title">Schrödinger’s <span>Chess</span></h1>
+          <p>Every match shuffles how your pieces move. Figure out what your opponent’s pieces can do as they play.</p>
+          <div className="home-modes">
+            <button type="button" className="match-home-primary game-button game-button-primary" onClick={start}>
+              <ChessPiece type="knight" side="white" /><span><strong>SINGLEPLAYER</strong><small>Play against the computer</small></span><b aria-hidden="true">›</b>
+            </button>
+            <button type="button" className="match-home-secondary game-button" onClick={() => setScreen('multiplayer')}>
+              <ChessPiece type="rook" side="white" /><span><strong>MULTIPLAYER</strong><small>Play a friend with a room code</small></span><b aria-hidden="true">›</b>
+            </button>
+          </div>
+          <details className="home-rules">
+            <summary>How to play</summary>
+            <p>Select one of your pieces to see its movement power and legal moves. Watch your opponent’s moves to work out their powers. The piece with king power is the one you must protect.</p>
+          </details>
+        </section>
+      </div>
+    </main>
+  );
+  if (screen === 'multiplayer') return <MultiplayerGame onExit={exitToMenu} playSound={sound.play} soundControl={soundControl} />;
+  if (!game || !opening) return null;
+  if (screen === 'over') return (
+    <GameOverReveal game={game} playerSide={playerSide} onPlay={start} onExit={exitToMenu} soundControl={soundControl}
+      onExport={() => downloadGameExport(game, { humanSide:playerSide, aiSide:other(playerSide), telemetry,
+        explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
+  );
+  return (
+    <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
+      thinking={thinking} promotion={promotionMove} onSquare={clickSquare}
+      onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
+      onIllegalMove={() => sound.play('illegal')} />
+  );
 }
-
-function PlayerBar({side,name,captured,thinking}:{side:Side;name:string;captured:Piece[];thinking:boolean}){const human=name==='You';return <div className={`player-bar ${human?'bottom':''}`}><div className={`avatar ${human?'human-avatar':'ai-avatar'}`}>{human?'YOU':'AI'}</div><div><strong>{name}</strong>{thinking&&<span>Thinking…</span>}{human&&<span>Your move</span>}</div><div className={`inline-captured ${side}`} aria-label={`${name} captured pieces`}>{captured.map(piece=><span key={piece.id}>{glyph[piece.visual]}</span>)}</div>{!human&&<div className="clock">{thinking?'…':'—'}</div>}</div>;}
 
 export function resultTitle(game:GameState):string {
   if(game.reason==='Checkmate') return 'CHECKMATE';
@@ -80,84 +242,67 @@ export function GameOverReveal({
   playerSide,
   onPlay,
   onExport,
+  onExit,
+  soundControl,
 }: {
   game: GameState;
   playerSide: Side;
   onPlay: () => void;
   onExport: () => void;
+  onExit?: () => void;
+  soundControl?: ReactNode;
 }) {
   const [view, setView] = useState<GameOverBoardView>('reveal');
   const aiSide = other(playerSide);
+  const outcome = !game.winner ? 'draw' : game.winner === playerSide ? 'won' : 'lost';
+
+  const score = outcome === 'draw' ? '½ – ½' : outcome === 'won' ? '1 – 0' : '0 – 1';
+  const playerRow = (human: boolean, side: Side) => (
+    <div className="match-player">
+      <div className="match-avatar"><ChessPiece type={human ? 'rook' : 'knight'} side={side} /></div>
+      <div className="match-player-info"><strong>{human ? 'You' : 'Schrödinger AI'}</strong><div className="match-captures">{side === 'white' ? 'White' : 'Black'}</div></div>
+    </div>
+  );
 
   return (
-    <main className="gameover-screen">
-      <section className="result-hero">
-        <h1>{resultTitle(game)}</h1>
-        <p>{resultMessage(game)}</p>
-      </section>
-      <div className="game-layout gameover-layout">
-        <section className="board-column gameover-board-column">
-          <div className="gameover-toggle-wrap">
-            <div className="view-toggle" role="tablist" aria-label="Board view selection">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'reveal'}
-                className={`toggle-option ${view === 'reveal' ? 'active' : ''}`}
-                onClick={() => setView('reveal')}
-              >
-                ORIGINAL REVEAL
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'final'}
-                className={`toggle-option ${view === 'final' ? 'active' : ''}`}
-                onClick={() => setView('final')}
-              >
-                FINAL POSITION
-              </button>
-            </div>
-          </div>
-          <div className="gameover-board-stage">
-            <GameOverBoard game={game} playerSide={playerSide} view={view} />
-          </div>
+    <main className="match-screen result-screen">
+      <header className="match-header">
+        <div className="match-brand"><ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong></div>
+        <div className="match-header-controls">{soundControl}
+          {onExit && <button type="button" className="match-menu game-button" onClick={onExit}>← Main menu</button>}
+        </div>
+      </header>
+      <div className="match-layout">
+        <section className="match-board-column" aria-label="Post-game board">
+          {playerRow(false, aiSide)}
+          <GameOverBoard game={game} playerSide={playerSide} view={view} />
+          {playerRow(true, playerSide)}
         </section>
-        <aside className="side-panel gameover-side-panel">
-          <div className="gameover-summary">
-            <p>Human: <strong>{playerSide}</strong></p>
-            <p>AI: <strong>{aiSide}</strong></p>
+        <aside className="match-panel result-panel" aria-label="Match result">
+          <div className="match-panel-toolbar view-toggle" role="tablist" aria-label="Board view selection">
+            <button type="button" role="tab" aria-selected={view === 'reveal'} className={view === 'reveal' ? 'active' : undefined}
+              onClick={() => setView('reveal')}><span aria-hidden="true">◇</span>ORIGINAL REVEAL</button>
+            <button type="button" role="tab" aria-selected={view === 'final'} className={view === 'final' ? 'active' : undefined}
+              onClick={() => setView('final')}><span aria-hidden="true">▦</span>FINAL POSITION</button>
           </div>
-          <section className="history-panel gameover-history-panel">
-            <div className="panel-title">MOVE HISTORY</div>
-            <div className="history-scroll-container">
-              {game.history.length ? (
-                game.history.map((move, index) => (
-                  <div className="gameover-move" key={`${index}-${move.from.row}-${move.from.col}`}>
-                    <span>
-                      {index + 1}. {squareName(move.from)} → {squareName(move.to)}
-                    </span>
-                    <small>
-                      {move.capturedPieceId ? 'Capture · ' : ''}
-                      {move.isCastling ? 'Castling · ' : ''}
-                      {move.isEnPassant ? 'En passant · ' : ''}
-                      {move.promotion ? `Promote ${powerLabel[move.promotion]}` : ''}
-                    </small>
-                  </div>
-                ))
-              ) : (
-                <p className="empty-panel">No moves recorded.</p>
-              )}
-            </div>
-          </section>
-          <div className="gameover-actions">
-            <button type="button" className="primary-button" onClick={onExport}>
-              EXPORT GAME
-            </button>
-            <button type="button" className="secondary-button" onClick={onPlay}>
-              START NEW GAME <span>→</span>
-            </button>
+          <div className={`match-status result-status result-${outcome}`}>
+            <span className={`match-status-dot${outcome === 'won' ? ' is-ready' : ''}`} aria-hidden="true" />
+            <div><h1>{resultTitle(game)}</h1><p>{resultMessage(game)}</p></div>
+            <strong className="result-score" aria-label={`You versus computer, ${score}`}>{score}</strong>
           </div>
+          <div className="match-history-header">
+            <strong>Move history</strong>
+            <span>{view === 'reveal' ? 'Movement powers shown' : 'Original appearances shown'}</span>
+          </div>
+          <div className="match-history">
+            {game.history.length
+              ? <MatchMoveTable moves={game.history} initialPieces={game.initialPieces ?? game.pieces} currentPly={game.history.length} />
+              : <div className="match-empty"><span>No moves recorded.</span></div>}
+          </div>
+          <footer className="match-panel-footer gameover-actions">
+            <button type="button" className="game-button" onClick={onExport}><span aria-hidden="true">↓</span> EXPORT GAME</button>
+            <button type="button" className="game-button game-button-primary" onClick={onPlay}>START NEW GAME <span>→</span></button>
+          </footer>
         </aside>
       </div>
     </main>
@@ -177,7 +322,7 @@ export function GameOverBoard({
 
   return (
     <div className="board-wrap reveal-board-wrap">
-      <div className="chess-board reveal-board">
+      <div className="chess-board reveal-board chesscom-board">
         {Array.from({ length: 64 }, (_, index) => {
           const displayRow = Math.floor(index / 8);
           const displayCol = index % 8;
@@ -200,11 +345,7 @@ export function GameOverBoard({
                   : squareName(destination)
               }
             >
-              {piece && (
-                <span className={`piece ${piece.side} ${view === 'reveal' ? 'reveal-piece' : ''}`}>
-                  {glyph[piece.glyphType]}
-                </span>
-              )}
+              {piece && <ChessPiece type={piece.glyphType} side={piece.side} />}
               <span className="coord file">{displayRow === 7 && files[col]}</span>
               <span className="coord rank">{displayCol === 0 && 8 - row}</span>
             </div>

@@ -1,11 +1,12 @@
 import type { AiSearchReport, GameState, Move, Piece, Power, Side, Square } from './engine';
+import { SEARCH_EXPLANATIONS_ENABLED, formatSearchExplanations, type SearchExplanation } from '../ai/searchExplanation';
 
 const files = 'ABCDEFGH';
 const name = (square: Square) => `${files[square.col]}${8 - square.row}`;
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const pieceForMove = (move: Move, state: GameState) => state.initialPieces?.find(piece => piece.id === move.pieceId);
 
-export type ExportOptions = { humanSide: Side; aiSide: Side; telemetry?: Array<AiSearchReport & { ply: number }> };
+export type ExportOptions = { humanSide: Side; aiSide: Side; telemetry?: Array<AiSearchReport & { ply: number }>; explanations?: readonly SearchExplanation[] };
 
 export type GameOverBoardView = 'reveal' | 'final';
 
@@ -64,6 +65,9 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
   if (options.telemetry?.length) {
     lines.push('## AI Search Telemetry', '', '`Ply | Depth | Nodes | Q-Nodes | TT Hits | TT Stores | Root Candidates | Selected Move`', '',
       ...options.telemetry.map(report => `${report.ply} | ${report.completedDepth} | ${report.nodes} | ${report.quiescenceNodes} | ${report.ttHits} | ${report.ttStores} | ${report.rootCandidates} | ${report.selectedMove ? `${name(report.selectedMove.from)} → ${name(report.selectedMove.to)}` : '—'}`), '');
+  }
+  if (SEARCH_EXPLANATIONS_ENABLED&&state.status==='over'&&options.explanations?.length) {
+    lines.push(...formatSearchExplanations(options.explanations));
   }
   lines.push('## Final Position', '', state.status === 'playing' ? 'Current position (game in progress):' : 'Final position:', '',
     ...(state.pieces.length ? state.pieces.map(piece => `${title(piece.side)} | ${name(piece.square)} | ${title(piece.visual)} | ${title(piece.power)} (original ${name(piece.initialSquare)})`) : ['No pieces remain.']), '');

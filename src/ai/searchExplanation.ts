@@ -1,0 +1,34 @@
+import { moveKey, type AiSearchReport, type Move } from '../game/engine';
+
+export const SEARCH_EXPLANATIONS_ENABLED = true;
+
+export type SearchExplanation = { ply:number; move:Move; reason:string };
+
+export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fallback:boolean):SearchExplanation {
+  const index=report.finalCandidateScores.findIndex(candidate=>moveKey(candidate.move)===moveKey(move));
+  const evidence=report.finalCandidateScores[index]?.evidence;
+  const facts:string[]=[];
+  if(fallback||index<0) {
+    facts.push('Rules-engine fallback after the search candidates were unavailable or illegal.');
+  } else {
+    facts.push(index===0?'Top-ranked search move.':`Accepted candidate #${index+1} after earlier candidates failed rules validation.`);
+    if(evidence?.forcedMatePlies) facts.push(`Forced win proved in ${evidence.forcedMatePlies} plies in the resolved position.`);
+    else if(evidence?.sharedReplyScore!==undefined) facts.push('Scored a shared continuation across sampled positions with the same observed reply.');
+    else if(evidence?.searchedDepth) facts.push(`Search completed depth ${evidence.searchedDepth}.`);
+    else facts.push('Ranked by the immediate safety pass.');
+    if(evidence) {
+      facts.push(`Legal in ${evidence.coverage}/${report.sampledWorlds} sampled positions.`);
+      if(evidence.tacticalExtensions) facts.push('Search extended a fork or a line attack.');
+      if(evidence.draws) facts.push(`Immediate draw in ${evidence.draws} sampled positions.`);
+      if(evidence.immediateMates) facts.push(`Allows an immediate forced loss in ${evidence.immediateMates} sampled positions.`);
+      else if(!evidence.forcedMatePlies&&!evidence.draws) facts.push(`Worst immediate net exchange loss estimated at ${(evidence.worstReplyLoss/100).toFixed(1)} pawns.`);
+    }
+  }
+  return {ply,move,reason:facts.join(' ')};
+}
+
+export function formatSearchExplanations(entries:readonly SearchExplanation[]):string[] {
+  const square=(position:Move['from'])=>`${'abcdefgh'[position.col]}${8-position.row}`;
+  return ['## AI Move Explanations','',...entries.map(({ply,move,reason})=>
+    `- Ply ${ply}, ${square(move.from)} → ${square(move.to)}${move.promotion?` (${move.promotion})`:''}. ${reason}`),''];
+}
