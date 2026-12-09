@@ -11,6 +11,15 @@ export default defineConfig({
   },
   plugins: [
     {
+      name: 'schrodinger-deployment-identity',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify({
+          ...build.identity, branch: build.branch,
+        })});
+      },
+    },
+    {
       name: 'schrodinger-refresh-build-identity',
       apply: 'serve',
       async handleHotUpdate({ file, server }) {

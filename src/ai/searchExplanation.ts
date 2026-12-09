@@ -4,12 +4,14 @@ export const SEARCH_EXPLANATIONS_ENABLED = true;
 
 export type SearchExplanation = { ply:number; move:Move; reason:string };
 
-export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fallback:boolean):SearchExplanation {
+export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fallback:boolean,
+  mechanism?:'engine'|'tactical'|'legal'):SearchExplanation {
   const index=report.finalCandidateScores.findIndex(candidate=>moveKey(candidate.move)===moveKey(move));
   const evidence=report.finalCandidateScores[index]?.evidence;
   const facts:string[]=[];
   if(fallback||index<0) {
-    facts.push('Rules-engine fallback after the search candidates were unavailable or illegal.');
+    facts.push(mechanism==='tactical'?'Emergency tactical ranking based on public threats, material and move history.'
+      : 'Rules-engine fallback after the search candidates were unavailable or illegal.');
     if(report.source==='WORKER_FALLBACK'||report.source==='ERROR_FALLBACK') facts.push(`${report.source}. ${report.termination}.`);
   } else {
     facts.push(index===0?'Top-ranked search move.':`Accepted candidate #${index+1} after earlier candidates failed rules validation.`);

@@ -86,5 +86,8 @@ describe('joint original-power posterior', () => {
     const bounded=inferAssignments(allowed,[],originalInventory,1);
     expect(bounded.limited).toBe(true);
     expect(bounded.sample(()=>.5)).toBeUndefined();
+    const expired=inferAssignments(allowed,[],originalInventory,972,performance.now()-1);
+    expect(expired.limitReason).toBe('deadline');
+    expect(expired.sample(()=>.5)).toBeUndefined();
   });
 });

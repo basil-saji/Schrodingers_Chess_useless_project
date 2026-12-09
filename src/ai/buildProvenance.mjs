@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root=new URL('../../',import.meta.url);
-const sourceFiles=['src/game/engine.ts','src/ai/ai.worker.ts','src/ai/buildIdentity.ts','src/ai/beliefMemory.ts','src/ai/jointBelief.ts','src/ai/threatBelief.ts'];
+const sourceFiles=['src/game/engine.ts','src/ai/ai.worker.ts','src/ai/buildIdentity.ts','src/ai/beliefMemory.ts','src/ai/jointBelief.ts','src/ai/threatBelief.ts','src/ai/workerProtocol.ts','src/ai/browserWorker.ts'];
 
 export function buildProvenance() {
   const read=path=>readFileSync(new URL(path,root));
@@ -27,6 +27,7 @@ export function buildProvenance() {
       version:String(JSON.parse(read('package.json').toString()).version),
       commit,workingTree,engine:hash(engine,...inference),worker:hash(worker,identity,engine,...inference),
     },
+    branch:process.env.VERCEL_GIT_COMMIT_REF??null,
     sources:sourceFiles.map(path=>fileURLToPath(new URL(path,root)).replaceAll('\\','/')),
   };
 }

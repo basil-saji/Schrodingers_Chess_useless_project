@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AI_SEARCH_GRACE_MS, AI_SEARCH_TIME_BUDGET_MS, AI_WORKER_TRANSPORT_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
@@ -7,6 +7,7 @@ import { MatchMoveTable, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
 import { BeliefInspector } from './BeliefInspector';
+import { AI_WATCHDOG_MS, createBrowserAiWorker } from '../ai/browserWorker';
 
 const files = 'abcdefgh';
 const previewPosition: Record<number, [Power, Side]> = {
@@ -35,8 +36,7 @@ export function App() {
   const [thinking,setThinking] = useState(false);
   const [promotionMove,setPromotionMove] = useState<Move|null>(null);
   const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply:number; explanation?:SearchExplanation }>>([]);
-  const workerRef = useRef<Worker|null>(null);
-  const cancelAiRef = useRef<(() => void) | null>(null);
+  const [aiWorker] = useState(createBrowserAiWorker);
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
 
@@ -65,11 +65,7 @@ export function App() {
     </button>
   );
 
-  const terminateWorker = () => {
-    cancelAiRef.current?.();
-    workerRef.current?.terminate();
-    workerRef.current = null;
-  };
+  const terminateWorker = aiWorker.reset;
   const exitToMenu = () => { epochRef.current += 1; terminateWorker(); setThinking(false); setScreen('landing'); };
   const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; terminateWorker(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
   useEffect(() => {
@@ -103,69 +99,20 @@ export function App() {
     if (next.reason === 'Forfeit') setScreen('over');
   };
   const start = () => { sound.unlock(); sound.play('start'); epochRef.current += 1; terminateWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide); setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
-  const requestAiMove = (publicState:ReturnType<typeof toPublicState>, currentBeliefs:BeliefState, started:number) => new Promise<AiSearchReport>(resolve => {
-    const bootStart=workerRef.current?undefined:performance.timeOrigin+performance.now();
-    const softDeadline=started+AI_SEARCH_TIME_BUDGET_MS;
-    const hardDeadline=softDeadline+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS;
-    let postMessage=0, sentAt=0, settled=false;
-    try {
-      workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
-    } catch {
-      resolve({...workerFallbackReport('ERROR_FALLBACK',performance.now()-started),termination:'worker construction failed'});
-      return;
-    }
-    const worker = workerRef.current;
-    const settle = (report:AiSearchReport) => {
-      if(settled) return;
-      settled=true;
-      window.clearTimeout(timer);
-      worker.removeEventListener('message',onMessage);
-      worker.removeEventListener('error',onError);
-      cancelAiRef.current = null;
-      if (report.source==='WORKER_FALLBACK'||report.source==='ERROR_FALLBACK') {
-        worker.terminate();
-        workerRef.current = null;
-      }
-      const clocks=report.workerClocks, arrived=performance.timeOrigin+performance.now();
-      const startup=bootStart!==undefined&&clocks?.ready!==undefined?Math.max(0,clocks.ready-bootStart):undefined;
-      resolve({...report,transport:{startup,postMessage,requestTransit:clocks?Math.max(0,clocks.received-sentAt):undefined,
-        resultTransit:clocks?Math.max(0,arrived-clocks.finished):undefined,apply:0,preparation:0}});
-    };
-    const onMessage = (event:MessageEvent<AiSearchReport>) => {
-      if(performance.now()>=hardDeadline) onWatchdog();
-      else settle(event.data);
-    };
-    const errorReport=(termination:string)=>({...workerFallbackReport('ERROR_FALLBACK',performance.now()-started),termination});
-    const onError = () => settle(errorReport('worker error event'));
-    const onWatchdog=()=>settle(workerFallbackReport('WORKER_FALLBACK',performance.now()-started));
-    const timer = window.setTimeout(onWatchdog,Math.max(0,hardDeadline-performance.now()));
-    cancelAiRef.current = onError;
-    worker.addEventListener('message',onMessage);
-    worker.addEventListener('error',onError);
-    try {
-      const sendStarted=performance.now();
-      sentAt=performance.timeOrigin+sendStarted;
-      worker.postMessage({publicState,beliefs:currentBeliefs,diagnostics:SEARCH_EXPLANATIONS_ENABLED,
-        softDeadline:performance.timeOrigin+softDeadline});
-      postMessage=performance.now()-sendStarted;
-    }
-    catch { settle(errorReport('worker request serialization failed')); }
-  });
-
   const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side,started=performance.now()) => {
     setThinking(true);
     const epoch=epochRef.current;
     const publicState=toPublicState(current,aiSide);
     const preparationMs=performance.now()-started;
-    const analysis=await requestAiMove(publicState,currentBeliefs,started);
-    if (epoch!==epochRef.current) return;
+    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED);
+    if (epoch!==epochRef.current || !analysis) return;
     const applyStarted=performance.now();
-    const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move));
+    const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move),currentBeliefs);
     const applyMs=performance.now()-applyStarted;
     if (accepted) {
       const move=accepted.next.lastMove!;
       const ply=accepted.next.history.length;
-      const explanation=SEARCH_EXPLANATIONS_ENABLED?explainAiMove(analysis,move,ply,accepted.fallback):undefined;
+      const explanation=SEARCH_EXPLANATIONS_ENABLED?explainAiMove(analysis,move,ply,accepted.fallback,accepted.mechanism):undefined;
       const matched=analysis.finalCandidateScores.find(candidate=>moveKey(candidate.move)===moveKey(move));
       const sameProof=matched?.evidence?.forcedMatePlies;
       const source=accepted.fallback&&analysis.source!=='WORKER_FALLBACK'&&analysis.source!=='ERROR_FALLBACK'
@@ -173,10 +120,12 @@ export function App() {
       const elapsedMs=performance.now()-started;
       const transport=analysis.transport&&{...analysis.transport,apply:applyMs,preparation:preparationMs};
       const diagnostics={...analysis.diagnostics,configuredBudgetMs:AI_SEARCH_TIME_BUDGET_MS,
-        watchdogMs:AI_SEARCH_TIME_BUDGET_MS+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS};
+        watchdogMs:AI_WATCHDOG_MS,
+        decisionPath:accepted.fallback ? accepted.mechanism==='tactical' ? 'tactical-fallback' as const : 'legal-fallback' as const
+          : analysis.diagnostics?.workerExecution?.checkpoint ? 'degraded-search' as const : 'search' as const};
       setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,diagnostics,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
         selectedMove:move,ply,explanation,source,matePlies:sameProof,
-        proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],
+        proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],finalCandidateScores:matched?[matched]:[],
         termination:accepted.fallback&&source==='BUDGET_FALLBACK'
           ? `no ranked intent passed rules validation${analysis.termination ? ` (${analysis.termination})` : ''}` : analysis.termination}]);
       setBeliefs(updateBeliefs(currentBeliefs, publicState, toPublicState(accepted.next, aiSide)));

@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const [url='http://127.0.0.1:5173/',mode='normal']=process.argv.slice(2);
-if(!['normal','legacy-watchdog','watchdog','restart','belief-continuity'].includes(mode)) throw Error('Invalid smoke mode');
+const [url='http://127.0.0.1:5173/',mode='normal',expectedCommit]=process.argv.slice(2);
+if(!['normal','legacy-watchdog','watchdog','restart','belief-continuity','full-games'].includes(mode)) throw Error('Invalid smoke mode');
+if(expectedCommit) {
+  const response=await fetch(new URL('/build-info.json',url),{cache:'no-store'});
+  if(!response.ok) throw Error(`Deployment identity unavailable (HTTP ${response.status})`);
+  const identity=await response.json();
+  if(identity.commit!==expectedCommit) throw Error(`Expected ${expectedCommit}, deployed ${identity.commit}`);
+}
 const chromePath=process.env.CHROME_PATH??(process.platform==='win32'
   ?'C:/Program Files/Google/Chrome/Application/chrome.exe':'chromium');
 const profile=mkdtempSync(join(tmpdir(),'schrodinger-worker-smoke-'));
@@ -75,7 +81,7 @@ async function run() {
   await rpc('Page.enable');
   await rpc('Runtime.enable');
   await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`
-    Math.random=()=>0.9;
+    Math.random=()=>window.smokeHumanWhite?0.1:0.9;
     const base=URL.createObjectURL;
     URL.createObjectURL=(blob)=>{
       if(blob.type.includes('markdown'))blob.text().then(text=>window.smokeExport=text);
@@ -83,7 +89,7 @@ async function run() {
     };
     const click=HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click=function(){if(!this.download)click.call(this);};
-    if(${JSON.stringify(mode)}==='belief-continuity'){
+    if(${JSON.stringify(mode)}==='belief-continuity'||${JSON.stringify(mode)}==='full-games'){
       let seed=29;
       const random=Crypto.prototype.getRandomValues;
       Crypto.prototype.getRandomValues=function(values) {
@@ -119,6 +125,41 @@ async function run() {
   };
   await rpc('Page.navigate',{url});
   await landing();
+  if(mode==='full-games') {
+    const results=[];
+    for(const humanWhite of [false,true]) {
+      await evaluate(`window.smokeHumanWhite=${humanWhite}`);
+      await click('.match-home-primary');
+      let seed=humanWhite?137:29;
+      const pick=count=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%count);
+      for(let turn=0;turn<140;turn++){
+        const ready=await until(()=>evaluate('document.querySelector(".result-panel") ? "over" : document.querySelectorAll(".match-square[data-grabbable]").length'),'human turn or game end');
+        if(ready==='over') break;
+        const start=pick(ready);
+        let choices=0;
+        for(let offset=0;offset<ready&&!choices;offset++){
+          await evaluate(`document.querySelectorAll(".match-square[data-grabbable]")[${(start+offset)%ready}].click()`);
+          choices=await evaluate('document.querySelectorAll(".match-target").length');
+        }
+        if(!choices) throw Error('No playable human move');
+        await evaluate(`document.querySelectorAll(".match-target")[${pick(choices)}].parentElement.click()`);
+        if(await evaluate('!!document.querySelector(".match-promotion-choices")')) await click('.match-promotion-choices button');
+      }
+      await until(()=>evaluate('!!document.querySelector(".result-panel")'),'complete game');
+      await evaluate('window.smokeExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.includes("EXPORT GAME")).click()');
+      const text=await until(()=>evaluate('window.smokeExport'),'completed game export');
+      const rows=text.split('\n').filter(line=>/^\d+ \| [A-Z_]+ \|/.test(line));
+      const fallbacks=rows.filter(line=>/\| (?:ERROR|WORKER|BUDGET)_FALLBACK \|/.test(line));
+      const reason=/^- End reason: (.*)$/m.exec(text)?.[1];
+      if(!rows.length||fallbacks.length||!reason||reason==='Forfeit') throw Error('Full game lacked a natural result or used fallback');
+      if(expectedCommit&&!text.includes(`Client build commit: ${expectedCommit}`)) throw Error('Wrong client build in full game export');
+      results.push({ai:humanWhite?'black':'white',reason,decisions:rows.length,fallbacks:fallbacks.length});
+      await click('.result-screen .match-menu');
+      await landing();
+    }
+    console.log(JSON.stringify({mode,url,results}));
+    return;
+  }
   await click('.match-home-primary');
   if(mode==='restart') {
     await until(()=>evaluate('!!document.querySelector(".match-forfeit")'),'initial match');
@@ -143,6 +184,7 @@ async function run() {
     await until(()=>evaluate('!!document.querySelector(".result-panel")'),'result panel');
     await evaluate('window.smokeExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.includes("EXPORT GAME")).click()');
     const text=await until(()=>evaluate('window.smokeExport'),'Markdown export');
+    if(expectedCommit&&!text.includes(`Client build commit: ${expectedCommit}`)) throw Error('Browser loaded a different client build');
     if(mode==='belief-continuity') {
       const snapshots=text.split('\n').filter(line=>line.startsWith('{"ply"')).map(line=>JSON.parse(line));
       const requests=await evaluate('window.beliefRequests');
@@ -160,11 +202,12 @@ async function run() {
     const details=text.split('\n').filter(line=>line.startsWith('- Client build')||line.startsWith('- Expected worker')||line.includes('worker build'));
     if(mode==='legacy-watchdog'&&!reason.includes('immediate safety pass')) throw Error('Legacy watchdog did not use the safety pass');
     if(mode==='watchdog'&&!telemetry.includes('WORKER_FALLBACK')) throw Error('Expected labeled watchdog fallback');
-    if(mode==='normal'||mode==='restart') {
+    if(mode==='normal'||mode==='restart'||mode==='belief-continuity') {
       if(telemetry.includes('FALLBACK')||!details.some(line=>/worker build [a-f0-9]{40}\/[a-f0-9]{16}/.test(line)))
         throw Error('Missing successful worker identity');
       if(!details.some(line=>line.includes('budget configured/effective/grace/watchdog 1800/')))
         throw Error('Missing effective budget');
+      if(expectedCommit&&!details.some(line=>line.includes(`worker build ${expectedCommit}/`))) throw Error('Browser loaded a different worker build');
     }
     return {history,telemetry,reason,details};
   }

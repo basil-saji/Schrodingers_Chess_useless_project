@@ -11,7 +11,7 @@ export type Assignment = Record<string, Power>;
 /** Uniform original assignments conditioned on unary masks and disjunctive public events. */
 export function inferAssignments(
   allowed: PowerEvent, clauses: readonly PowerEvent[] = [], inventory: readonly number[] = originalInventory,
-  stateLimit = 24_000,
+  stateLimit = 24_000, deadline = Infinity,
 ) {
   const ids = Object.keys(allowed).sort((a,b) => powersInMask(allowed[a]).length - powersInMask(allowed[b]).length || a.localeCompare(b));
   if (ids.length !== inventory.reduce((total, count) => total + count, 0)) throw new Error('Roster and inventory sizes differ');
@@ -27,7 +27,7 @@ export function inferAssignments(
   const initialClauses = (1n << BigInt(clauses.length)) - 1n;
   const memo: (Map<bigint, number> | undefined)[] = Array(full + 1);
   let states = 0;
-  let limited = false;
+  let limitReason: 'state-cap'|'deadline'|undefined;
   const hasPower = (state: number, power: number) => Math.floor(state / strides[power]) % (inventory[power] + 1) > 0;
   function count(index: number, state: number, pending: bigint): number {
     if ((pending & available[index]) !== pending) return 0;
@@ -35,8 +35,13 @@ export function inferAssignments(
     const table = memo[state] ??= new Map();
     const cached = table.get(pending);
     if (cached !== undefined) return cached;
+    if (limitReason) return 0;
     if (++states > stateLimit) {
-      limited = true;
+      limitReason = 'state-cap';
+      return 0;
+    }
+    if ((states & 31) === 1 && performance.now()>=deadline) {
+      limitReason = 'deadline';
       return 0;
     }
     let total = 0;
@@ -47,6 +52,7 @@ export function inferAssignments(
     return total;
   }
   const total = count(0, full, initialClauses);
+  const limited = limitReason!==undefined;
 
   function probabilities() {
     const marginals: Record<string, Record<Power, number>> = {};
@@ -94,5 +100,5 @@ export function inferAssignments(
     return assignment;
   }
 
-  return {total: limited ? 0 : total, limited, probabilities, sample};
+  return {total: limited ? 0 : total, limited, limitReason, states, probabilities, sample};
 }

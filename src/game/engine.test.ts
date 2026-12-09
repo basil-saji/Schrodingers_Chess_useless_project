@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  applyAiIntent,
   applyMove,
   allLegalMoves,
   createGame,
@@ -41,6 +42,18 @@ function state(pieces: Piece[], turn: Side = 'white'): GameState {
 }
 
 describe('single-player threat response', () => {
+  it('uses a tactical capture during worker failure without passing actual enemy powers into the fallback', () => {
+    const game = state([
+      piece('bk','black','king',0,7),piece('bq','black','queen',4,3,'pawn'),
+      piece('wk','white','king',7,7),piece('wr','white','rook',0,3,'bishop'),
+    ],'black');
+    const view=toPublicState(game,'black');
+    const beliefs={...createBeliefs(view,'black'),wk:['king'] as Power[],wr:['rook'] as Power[]};
+    expect(view.pieces.find(piece=>piece.id==='wr')?.power).toBeUndefined();
+    const accepted=applyAiIntent(game,view,[],beliefs);
+    expect(accepted?.mechanism).toBe('tactical');
+    expect(accepted?.next.lastMove?.capturedPieceId).toBe('wr');
+  });
   it('moves an attacked queen to safety when there is no time for deeper search', async () => {
     const game = state([
       piece('black-royal', 'black', 'king', 0, 0, 'pawn'),
@@ -299,8 +312,9 @@ describe('advanced search regressions', () => {
           experimentalRootPolicy:'expected',experimentalTerminalValidation:'challenge',threatDirected:true});
       } finally {clock.mockRestore();}
     };
-    const original=await run(input(game),0.12);
-    const alternate=await run(input(swapped),0.12);
+    // The fractional tick models ample time even with solver deadline polls.
+    const original=await run(input(game),0.04);
+    const alternate=await run(input(swapped),0.04);
     expect(original.terminalValidation?.status).toBe('complete');
     expect(original.finalCandidateScores).toEqual(alternate.finalCandidateScores);
     const validated=original.finalCandidateScores.flatMap(candidate=>candidate.evidence?.validation?[candidate.evidence.validation]:[]);

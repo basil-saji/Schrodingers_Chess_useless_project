@@ -1,6 +1,7 @@
 import {initialMemory, inferMemory, inspectMemory, matchesEvents, projectMemory, remember, type BeliefInspection, type BeliefMemory, type RosterPiece} from '../ai/beliefMemory';
 import {allPowerMask, powerBit, type PowerEvent} from '../ai/jointBelief';
 import {geometricThreatProbability, threatHypotheses, type ThreatHypothesis} from '../ai/threatBelief';
+import type {WorkerFailure, WorkerStage} from '../ai/workerProtocol';
 
 export type Side = 'white' | 'black';
 export type Power = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
@@ -408,10 +409,16 @@ export function toPlayerSessionView(state:GameState,side:Side) {
 }
 
 /** Deterministic public fallback order. Only the rules engine tests these intents. */
-export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly Move[]) {
+export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly Move[],beliefs?:BeliefState) {
   for(const move of ranked) {
     const next=applyMove(state,move);
-    if(next) return {next,fallback:false};
+    if(next) return {next,fallback:false,mechanism:'engine' as const};
+  }
+  if(beliefs) {
+    for(const move of emergencyAiIntents(view,beliefs)) {
+      const next=applyMove(state,move);
+      if(next) return {next,fallback:true,mechanism:'tactical' as const};
+    }
   }
   // Only the controller checks ground-truth legality of these public geometries.
   const visible=worldFromPublic(view);
@@ -426,10 +433,56 @@ export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly M
     }
     for(const to of goals.sort((a,b)=>squareIndex(a)-squareIndex(b))) {
       const next=applyMove(state,{from:piece.square,to});
-      if(next) return {next,fallback:true};
+      if(next) return {next,fallback:true,mechanism:'legal' as const};
     }
   }
   return null;
+}
+
+/** Public-only emergency ordering. No joint solver or recursive search is required. */
+export function emergencyAiIntents(view:PublicState,beliefs:BeliefState,budgetMs=12):Move[] {
+  const deadline=performance.now()+Math.min(12,Math.max(0,budgetMs));
+  const board=worldFromPublic(view), side=beliefs.observer;
+  const enemy=view.pieces.filter(piece=>piece.side!==side);
+  const powerOptions=Object.fromEntries(enemy.map(piece=>{
+    const candidates=beliefs[piece.id];
+    const allowed=Array.isArray(candidates)&&candidates.length?candidates:allPowers;
+    return [piece.id,allowed.map(power=>({power,weight:beliefs.probabilities?.[piece.id]?.[power]??1/allowed.length}))];
+  }));
+  const risk=(position:GameState,victim:Piece)=>{
+    let highest=0;
+    for(const attacker of position.pieces) {
+      if(attacker.side===side) continue;
+      const odds=powerOptions[attacker.id]?.reduce((sum,{power,weight})=>
+        sum+(attacksFrom(position,{...attacker,power},victim.square)?weight:0),0)??0;
+      highest=Math.max(highest,odds);
+    }
+    return highest;
+  };
+  const last=view.history.at(-2);
+  const candidates=board.pieces.filter(piece=>piece.side===side).flatMap(piece=>pseudo(board,piece).flatMap(to=>
+    moveChoices(piece,to).map(move=>{
+      const victim=at(board,to)??(enPassantTarget(board,piece,to)?at(board,board.enPassant!.captureSquare):undefined);
+      const gain=victim?powerOptions[victim.id]?.reduce((sum,{power,weight})=>sum+value[power]*weight,0)??100:0;
+      const center=(square:Square)=>7-Math.abs(square.row-3.5)-Math.abs(square.col-3.5);
+      const reverse=last&&same(last.to,move.from)&&same(last.from,move.to);
+      return {piece,move,score:gain+6*(center(to)-center(piece.square))+(move.promotion?value[move.promotion]-100:0)-(reverse?110:0)};
+    }))).sort((a,b)=>b.score-a.score);
+  const ranked:typeof candidates=[];
+  for(const candidate of candidates) {
+    if(ranked.length>=48||performance.now()>=deadline) break;
+    const {piece,move}=candidate;
+    const after=simulate(board,piece,move.to,move.promotion);
+    let exposure=0;
+    for(const unit of after.pieces) {
+      if(unit.side!==side||unit.power!=='king'&&unit.power!=='queen'&&unit.id!==piece.id) continue;
+      const defended=unit.power!=='king'&&after.pieces.some(defender=>defender.side===side&&defender.id!==unit.id&&
+        attacksFrom(after,defender,unit.square));
+      exposure+=risk(after,unit)*Math.min(value[unit.power],2500)*(defended?.5:1);
+    }
+    ranked.push({...candidate,score:candidate.score-exposure});
+  }
+  return ranked.sort((a,b)=>b.score-a.score).map(({move})=>move);
 }
 
 type BeliefInput = {pieces:ReadonlyArray<Pick<PublicPiece,'id'|'side'> & Partial<RosterPiece>>;promotionsCount?:Record<Side,number>;roster?:RosterPiece[]};
@@ -764,7 +817,7 @@ function weightedOrder(options:Power[],pieceId:string,beliefs:BeliefState,random
 
 type Particle=Record<string,Power>;
 export type BeliefPosterior={particles:Particle[]};
-type BeliefWork={inferenceMs:number; samplingMs:number};
+type BeliefWork={inferenceMs:number; samplingMs:number; states?:number; approximation?:string; method?:string};
 
 function beliefWorlds(publicState:PublicState, beliefs:BeliefState, count:number, random:RandomSource,
   deadline:number, posterior?:BeliefPosterior, stopBeforeReconstruction=false, work?:BeliefWork) {
@@ -780,7 +833,9 @@ function beliefWorlds(publicState:PublicState, beliefs:BeliefState, count:number
     if (piece.promotion) constraints[id]=currentMask&powerBit(piece.promotion.power) ? powerBit('pawn') : 0;
     else constraints[id]=currentMask;
   }
-  const inference=inferMemory(memory,constraints);
+  // State-count bounds contain normal work. A separate short wall cap can
+  // expire during browser scheduling before even the factorized proposal.
+  const inference=inferMemory(memory,constraints,deadline);
   const sampledAt=performance.now();
   const worlds:GameState[]=[];
   const particles:Particle[]=[];
@@ -811,6 +866,9 @@ function beliefWorlds(publicState:PublicState, beliefs:BeliefState, count:number
   if (work) {
     work.inferenceMs=sampledAt-started;
     work.samplingMs=performance.now()-sampledAt;
+    work.states=inference.model.states;
+    work.approximation=inference.model.limitReason??inference.approximation;
+    work.method=inference.method;
   }
   return worlds;
 }
@@ -1740,7 +1798,7 @@ function screenBeliefRisk(view:PublicState, beliefs:BeliefState, leaders:AiCandi
     const risk:BeliefRisk={attackers,legalProbes:0,illegalRootProbes:0,worstVerifiedLoss:0,estimatedExtraLoss:0};
     const verified:{attack:ThreatHypothesis;loss:number}[]=[];
     if(attackers.length&&performance.now()<deadline) {
-      risk.geometricProbability=geometricThreatProbability(beliefs.memory!,attackers);
+      risk.geometricProbability=geometricThreatProbability(beliefs.memory!,attackers,deadline);
       const targeted=[...attackers].sort((a,b)=>Number(worlds.some(world=>world.pieces.some(piece=>piece.id===a.id&&piece.power===a.power)))
         -Number(worlds.some(world=>world.pieces.some(piece=>piece.id===b.id&&piece.power===b.power))));
       for(const attack of targeted.slice(0,2)) {
@@ -1769,7 +1827,7 @@ function screenBeliefRisk(view:PublicState, beliefs:BeliefState, leaders:AiCandi
       verified.sort((a,b)=>b.loss-a.loss);
       const [first,second]=verified;
       const union=second&&performance.now()<deadline
-        ?geometricThreatProbability(beliefs.memory!,[first.attack,second.attack]):undefined;
+        ?geometricThreatProbability(beliefs.memory!,[first.attack,second.attack],deadline):undefined;
       const marginalLowerBound=Math.max(...verified.map(({attack,loss})=>attack.marginal*loss));
       // A probe demonstrates a feasible legal exchange. Discount the extrapolation
       // to other worlds with that attacker even when the power event is exact.
@@ -1807,10 +1865,14 @@ export type AiDecisionDiagnostics = {
   excludedRoots?:{incomplete:number;legalityCoverage:number;mateRisk:number};
   layers?:Array<{depth:number;allocated:number;completed:number}>;
   usablePartialDepth?:number;
-  belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; inferenceMs:number; samplingMs:number; threatMs:number; selectedRisk?:BeliefRisk};
+  workerExecution?:{stage:WorkerStage; failure?:WorkerFailure; ready:boolean; runtime:string; recovered:boolean; checkpoint:boolean};
+  decisionPath?:'search'|'degraded-search'|'tactical-fallback'|'legal-fallback';
+  diagnosticsError?:string;
+  belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; threatMs:number; selectedRisk?:BeliefRisk} & BeliefWork;
 };
 export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean;
-  experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode };
+  experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode;
+  progress?:(stage:WorkerStage,checkpoint?:AiSearchReport)=>void };
 
 function basePositionScore(state:GameState,side:Side):number {
   const summary=positionSummary(state), phase=gamePhase(state);
@@ -1831,14 +1893,16 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   const deadlineEnabled=budget>0;
   const grace=Math.min(100,Math.max(0,options.graceMs??AI_SEARCH_GRACE_MS),budget*0.1);
   const interrupted=new Set<NonNullable<AiSearchReport['interruptedStages']>[number]>();
+  options.progress?.('belief');
   if (beliefs.memory && beliefs.memory.ply!==publicState.history.length && publicState.roster) {
     const roster=publicState.roster.filter(piece=>piece.side!==aiSide);
     const restored=replayBeliefMemory(publicState,aiSide,roster,beliefs.memory);
     beliefs=beliefFromMemory({...restored,recovery:'Caught up from public history'},aiSide,publicState.promotionsCount[other(aiSide)]);
   }
-  const beliefWork={inferenceMs:0,samplingMs:0};
+  const beliefWork:BeliefWork={inferenceMs:0,samplingMs:0};
   const worlds=sampledWorlds(publicState,beliefs,3,options.random,deadlineEnabled?deadline:Infinity,options.posterior,false,beliefWork);
   const afterBelief=performance.now();
+  options.progress?.('generation');
   if(deadlineEnabled&&afterBelief>=deadline) interrupted.add('belief');
   const assignments=worlds.map(world=>world.pieces.map(piece=>piece.power).join('/'));
   const distinct=new Set(assignments);
@@ -1885,6 +1949,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     if(complete) for(const candidate of candidates.values()) candidate.positions[index]??=null;
   }
   const afterGeneration=performance.now();
+  options.progress?.('screening');
   if(!generatedComplete) interrupted.add('generation');
   const beliefThreats=new Map<string,ThreatHypothesis[]>();
   const threatStarted=performance.now();
@@ -2005,6 +2070,19 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     diagnostics.excludedRoots![reason]++;
   }
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
+  const publish=(stage:WorkerStage)=>{
+    if(!options.progress) return;
+    const top=finalCandidateScores[0];
+    const proof=top?.evidence?.forcedMatePlies;
+    const intents=finalCandidateScores.slice(0,24).map((candidate,index)=>index===0?candidate:
+      {move:candidate.move,average:null,perWorld:[]});
+    options.progress(stage,top&&{...telemetry,elapsedMs:performance.now()-startTime,completedDepth,attemptedDepth,
+      selectedMove:top.move,finalCandidateScores:intents,perWorldRootScores:top.perWorld,
+      rootCandidates:ordered.length,sampledWorlds:worlds.length,distinctWorlds:distinct.size, matePlies:proof,
+      proofScope:proof?'resolved powers and public draw history':undefined,timedOut:false,
+      source:proof?'PROVEN_MATE':completedDepth?'PARTIAL_SEARCH':'TACTICAL_SHORTCUT',termination:'published search checkpoint'});
+  };
+  publish('search');
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
   const directed=!!policy&&!resolved&&searchable.length>1&&(options.threatDirected??(integrated&&
     (beliefs.memory&&[...beliefThreats.values()].some(attackers=>attackers.length)||
@@ -2130,6 +2208,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       ...searchable.filter(candidate=>!order.has(moveKey(candidate.move))).map(candidate=>previousLayer.get(moveKey(candidate.move))??asReport(candidate)),
       ...excluded];
     completedDepth=depth;
+    publish('search');
     previousLayer=new Map(finalCandidateScores.filter(candidate=>candidate.evidence?.searchedDepth).map(candidate=>[moveKey(candidate.move),candidate]));
     if(performance.now()>=searchDeadline) break;
     if(depth>=3&&stable>=2&&depthScores.length>1&&depthScores[0].priority-depthScores[1].priority>=300
@@ -2184,15 +2263,22 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   }
   timedOut=interrupted.size>0;
   const selected=finalCandidateScores[0];
-  if(diagnostics&&beliefs.memory) {
-    const snapshot=inspectMemory(beliefs.memory);
-    diagnostics.belief={snapshot, ...beliefWork, threatMs,
-      sampling:snapshot.method==='exact'?'conditional completion, independent equal-weight draws with replacement':
+  publish('finalizing');
+  if(diagnostics&&beliefs.memory&&(!deadlineEnabled||performance.now()<deadline+grace)) {
+    try {
+      const snapshot=inspectMemory(beliefs.memory);
+      diagnostics.belief={snapshot, ...beliefWork, threatMs,
+      sampling:beliefWork.method==='exact'?'conditional completion, independent equal-weight draws with replacement':
         'factorized proposal with rejection on public check clauses, independent retained draws',
       worlds:worlds.map(world=>Object.keys(snapshot.pieces).map(id=>world.pieces.find(piece=>piece.id===id)?.power)
         .filter((power):power is Power=>power!==undefined)),
       selectedRisk:selected?.evidence?.beliefRisk ?? (selected && beliefThreats.has(moveKey(selected.move)) ?
         {attackers:beliefThreats.get(moveKey(selected.move))!,legalProbes:0,illegalRootProbes:0,worstVerifiedLoss:0,estimatedExtraLoss:0} : undefined)};
+    } catch(error) {
+      diagnostics.diagnosticsError=error instanceof Error?error.message:String(error);
+    }
+  } else if(diagnostics&&beliefs.memory) {
+    diagnostics.diagnosticsError='Optional belief snapshot omitted at the search deadline';
   }
   const source:DecisionSource=selected?.evidence?.forcedMatePlies?'PROVEN_MATE':forcedLegal?'FORCED_LEGAL_MOVE':
     completedDepth?(attemptedDepth>completedDepth?'PARTIAL_SEARCH':'COMPLETED_SEARCH'):

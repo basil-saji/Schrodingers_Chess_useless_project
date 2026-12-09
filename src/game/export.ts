@@ -96,6 +96,13 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
           }
           if(diagnostic.layers?.length) extra.push(`root layers depth:completed/allocated ${diagnostic.layers.map(layer=>`${layer.depth}:${layer.completed}/${layer.allocated}`).join(', ')}`);
           if(diagnostic.usablePartialDepth) extra.push(`comparable partial layer depth ${diagnostic.usablePartialDepth}`);
+          if(diagnostic.decisionPath) extra.push(`decision path ${diagnostic.decisionPath}`);
+          if(diagnostic.diagnosticsError) extra.push(`optional diagnostics error ${JSON.stringify(diagnostic.diagnosticsError)}`);
+          const execution=diagnostic.workerExecution;
+          if(execution) {
+            extra.push(`worker stage ${execution.stage}, ready ${execution.ready}, recovery ${execution.recovered}, checkpoint ${execution.checkpoint}`);
+            if(execution.failure) extra.push(`worker exception ${JSON.stringify(execution.failure)}; runtime ${execution.runtime}`);
+          }
         }
         if(report.terminalValidation) {
           const validation=report.terminalValidation;

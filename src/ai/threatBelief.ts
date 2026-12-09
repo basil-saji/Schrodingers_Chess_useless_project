@@ -15,12 +15,12 @@ export function threatHypotheses(
 }
 
 /** The geometric event is an upper bound on the probability of a legal capture. */
-export function geometricThreatProbability(memory: BeliefMemory, attacks: readonly ThreatHypothesis[]) {
+export function geometricThreatProbability(memory: BeliefMemory, attacks: readonly ThreatHypothesis[], deadline = Infinity) {
   if (!attacks.length) return 0;
   const event: Record<string, number> = {};
   for (const {id,power} of attacks) {
     const origin = memory.pieces[id]?.promotion ? 'pawn' : power;
     event[id] = (event[id] ?? 0) | powerBit(origin);
   }
-  return eventProbability(memory,event);
+  return eventProbability(memory,event,deadline);
 }

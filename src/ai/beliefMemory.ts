@@ -55,7 +55,7 @@ export function remember(memory: BeliefMemory, ply: number, current: readonly Pu
   return {...memory, pieces, evidence, clauses, ply};
 }
 
-function solveMemory(memory: BeliefMemory, constraints: PowerEvent, stateLimit = 8_000) {
+function solveMemory(memory: BeliefMemory, constraints: PowerEvent, stateLimit = 8_000, deadline = Infinity) {
   const allowed = Object.fromEntries(Object.entries(memory.pieces).map(([id, piece]) => [id, piece.mask & (constraints[id] ?? allPowerMask)]));
   const distinct = new Map<string, PowerEvent>();
   for (const clause of memory.clauses) {
@@ -67,29 +67,30 @@ function solveMemory(memory: BeliefMemory, constraints: PowerEvent, stateLimit =
     distinct.set(JSON.stringify(relevant), relevant);
   }
   const clauses = [...distinct.values()];
-  const exact = inferAssignments(allowed, clauses, undefined, stateLimit);
-  if (!exact.limited) return {allowed, clauses, model: exact, method: 'exact' as const};
+  const exact = inferAssignments(allowed, clauses, undefined, stateLimit, deadline - 5);
+  if (!exact.limited) return {allowed, clauses, model: exact, method: 'exact' as const, approximation: undefined};
   // A bounded factorized proposal can overstate support. Worlds are still
   // required to satisfy all clauses by rejection conditioning.
-  return {allowed, clauses, model: inferAssignments(allowed), method: 'factorized proposal' as const};
+  return {allowed, clauses, model: inferAssignments(allowed, [], undefined, 972, deadline),
+    method: 'factorized proposal' as const, approximation: exact.limitReason};
 }
 
-export function inferMemory(memory: BeliefMemory, constraints: PowerEvent = {}) {
+export function inferMemory(memory: BeliefMemory, constraints: PowerEvent = {}, deadline = Infinity) {
   if (Object.keys(constraints).some(id => (memory.pieces[id]?.mask & constraints[id]) !== memory.pieces[id]?.mask)) {
-    return solveMemory(memory, constraints);
+    return solveMemory(memory, constraints, 8_000, deadline);
   }
   const cached = inferenceCache.get(memory);
   if (cached) return cached;
-  const inference = solveMemory(memory, constraints);
-  inferenceCache.set(memory, inference);
+  const inference = solveMemory(memory, constraints,8_000,deadline);
+  if (inference.approximation!=='deadline'&&!inference.model.limited) inferenceCache.set(memory, inference);
   return inference;
 }
 
 /** Exact probability that at least one literal is true, accounting for shared inventory. */
-export function eventProbability(memory: BeliefMemory, event: PowerEvent): number | undefined {
-  const base = inferMemory(memory);
+export function eventProbability(memory: BeliefMemory, event: PowerEvent, deadline = Infinity): number | undefined {
+  const base = inferMemory(memory,{},deadline);
   if (!base.model.total || base.method !== 'exact') return;
-  const excluded = solveMemory(memory, Object.fromEntries(Object.entries(event).map(([id, mask]) => [id, allPowerMask ^ mask])), 2500);
+  const excluded = solveMemory(memory,Object.fromEntries(Object.entries(event).map(([id,mask])=>[id,allPowerMask^mask])),2500,deadline);
   if (excluded.method !== 'exact') return;
   return 1 - excluded.model.total / base.model.total;
 }
