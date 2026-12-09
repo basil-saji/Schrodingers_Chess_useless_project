@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import ts from 'typescript';
+import {loadEngineSource} from './loadEngineSource.mjs';
 
 const positional = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
 const positive = (value, label, allowZero=false) => {
@@ -32,16 +32,13 @@ const settings = isMainThread ? {
   baselineExpectedThreat:process.argv.includes('--baseline-expected-threat'),
   matchBeliefReuse:process.argv.includes('--match-belief-reuse'),
 } : workerData.settings;
-const load = source => import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
-  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
-}).outputText).toString('base64'));
 const currentSource=readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8');
-const current = await load(currentSource);
+const current = await loadEngineSource(currentSource);
 const engineId=createHash('sha256').update(currentSource).digest('hex');
 const references=Object.fromEntries(settings.refs.map(ref=>[ref,
   execFileSync('git',['rev-parse','--verify',ref+'^{commit}'],{encoding:'utf8'}).trim()]));
-const baselines = Object.fromEntries(await Promise.all(settings.refs.map(async ref=>[ref,await load(
-  execFileSync('git',['show',references[ref]+':src/game/engine.ts'],{encoding:'utf8'}))])));
+const baselines = Object.fromEntries(await Promise.all(settings.refs.map(async ref=>[ref,await loadEngineSource(
+  execFileSync('git',['show',references[ref]+':src/game/engine.ts'],{encoding:'utf8'}),references[ref])])));
 const rand=n=>()=>((n=(Math.imul(n,1664525)+1013904223)>>>0)/2**32);
 const other=side=>side==='white'?'black':'white';
 const values={pawn:100,knight:320,bishop:330,rook:500,queen:900,king:1000000};
@@ -124,6 +121,9 @@ async function play({ref,budget,seed,advancedSide,deadline}) {
     measurements[team].push(row);
     if(!next) {reason='no accepted intent';break;}
     beliefs[observer]=opponent.updateBeliefs(beliefs[observer],opponent.toPublicState(game,observer),opponent.toPublicState(next,observer));
+    if (beliefs[side].memory) {
+      beliefs[side]=engine.updateBeliefs(beliefs[side],view,engine.toPublicState(next,side));
+    }
     game=next;
   }
   return {ref,budget,seed,advancedSide,plies:game.history.length,measurements,

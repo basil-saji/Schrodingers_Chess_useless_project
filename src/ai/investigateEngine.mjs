@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { PerformanceObserver, performance } from 'node:perf_hooks';
 import { basename } from 'node:path';
-import ts from 'typescript';
+import {loadEngineSource} from './loadEngineSource.mjs';
 
 const fixturePath=new URL('./investigation-fixtures.json',import.meta.url);
 const enginePath=new URL('../game/engine.ts',import.meta.url);
@@ -44,8 +44,7 @@ function alter(source,mode) {
 async function engine(ref='working',mode='default') {
   const source=alter(srcFor(ref),mode);
   const debug=source.includes('function basePositionScore')?debugExports:legacyDebugExports;
-  const javascript=ts.transpileModule(source+debug,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-  return import('data:text/javascript;base64,'+Buffer.from(javascript).toString('base64'));
+  return loadEngineSource(source+debug,ref);
 }
 function importExport(path) {
   const body=readFileSync(path,'utf8');

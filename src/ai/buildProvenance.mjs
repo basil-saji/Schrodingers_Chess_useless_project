@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root=new URL('../../',import.meta.url);
-const sourceFiles=['src/game/engine.ts','src/ai/ai.worker.ts','src/ai/buildIdentity.ts'];
+const sourceFiles=['src/game/engine.ts','src/ai/ai.worker.ts','src/ai/buildIdentity.ts','src/ai/beliefMemory.ts','src/ai/jointBelief.ts','src/ai/threatBelief.ts'];
 
 export function buildProvenance() {
   const read=path=>readFileSync(new URL(path,root));
@@ -21,11 +21,11 @@ export function buildProvenance() {
   } catch {
     // Source fingerprints remain available when building without a Git checkout.
   }
-  const [engine,worker,identity]=sourceFiles.map(read);
+  const [engine,worker,identity,...inference]=sourceFiles.map(read);
   return {
     identity:{
       version:String(JSON.parse(read('package.json').toString()).version),
-      commit,workingTree,engine:hash(engine),worker:hash(worker,identity,engine),
+      commit,workingTree,engine:hash(engine,...inference),worker:hash(worker,identity,engine,...inference),
     },
     sources:sourceFiles.map(path=>fileURLToPath(new URL(path,root)).replaceAll('\\','/')),
   };

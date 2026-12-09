@@ -6,6 +6,7 @@ import { MultiplayerGame } from './MultiplayerGame';
 import { MatchMoveTable, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
+import { BeliefInspector } from './BeliefInspector';
 
 const files = 'abcdefgh';
 const previewPosition: Record<number, [Power, Side]> = {
@@ -176,7 +177,9 @@ export function App() {
       setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,diagnostics,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
         selectedMove:move,ply,explanation,source,matePlies:sameProof,
         proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],
-        termination:accepted.fallback&&source==='BUDGET_FALLBACK'?'no ranked intent passed rules validation':analysis.termination}]);
+        termination:accepted.fallback&&source==='BUDGET_FALLBACK'
+          ? `no ranked intent passed rules validation${analysis.termination ? ` (${analysis.termination})` : ''}` : analysis.termination}]);
+      setBeliefs(updateBeliefs(currentBeliefs, publicState, toPublicState(accepted.next, aiSide)));
       finish(accepted.next, other(aiSide));
     }
     setThinking(false);
@@ -245,11 +248,13 @@ export function App() {
       onExport={() => downloadGameExport(game, { humanSide:playerSide, aiSide:other(playerSide), telemetry,
         explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
   );
+  const snapshot = import.meta.env.DEV ? telemetry.at(-1)?.diagnostics?.belief?.snapshot : undefined;
   return (
     <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
       thinking={thinking} promotion={promotionMove} onSquare={clickSquare}
       onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
-      onIllegalMove={() => sound.play('illegal')} />
+      onIllegalMove={() => sound.play('illegal')}
+      developerPanel={snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />} />
   );
 }
 

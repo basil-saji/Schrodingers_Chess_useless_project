@@ -111,6 +111,13 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
   if (SEARCH_EXPLANATIONS_ENABLED&&state.status==='over'&&options.explanations?.length) {
     lines.push(...formatSearchExplanations(options.explanations));
   }
+  const beliefSnapshots = options.telemetry?.flatMap(report => report.diagnostics?.belief ?
+    [JSON.stringify({ply: report.ply, ...report.diagnostics.belief})] : []);
+  if (beliefSnapshots?.length) {
+    lines.push('## AI Belief Snapshots', '',
+      'Each JSON record describes the AI view before its move. Probability vectors follow the given power order. Move references index the public move history. Compare successive snapshots for probability changes.',
+      '', '```jsonl', ...beliefSnapshots, '```', '');
+  }
   lines.push('## Final Position', '', state.status === 'playing' ? 'Current position (game in progress):' : 'Final position:', '',
     ...(state.pieces.length ? state.pieces.map(piece => `${title(piece.side)} | ${name(piece.square)} | ${title(piece.visual)} | ${title(piece.power)} (original ${name(piece.initialSquare)})`) : ['No pieces remain.']), '');
   return lines.join('\n');

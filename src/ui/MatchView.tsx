@@ -25,6 +25,7 @@ type MatchProps = {
   onForfeit: () => void;
   soundControl?: ReactNode;
   onIllegalMove?: () => void;
+  developerPanel?: ReactNode;
 };
 
 function useTurnClocks(turn: Side, running: boolean) {
@@ -108,7 +109,7 @@ export function MatchMoveTable({ moves, initialPieces, currentPly, onSelect }: {
   );
 }
 
-export function MatchView({ game, opening, side, selected, legalTargets, thinking, promotion, onSquare, onPromote, onExit, onForfeit, soundControl, onIllegalMove }: MatchProps) {
+export function MatchView({ game, opening, side, selected, legalTargets, thinking, promotion, onSquare, onPromote, onExit, onForfeit, soundControl, onIllegalMove, developerPanel }: MatchProps) {
   const [reviewPly, setReviewPly] = useState<number | null>(null);
   const [panel, setPanel] = useState<'moves' | 'powers'>('moves');
   const [flipped, setFlipped] = useState(false);
@@ -302,6 +303,7 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
               </li>
             ))}
           </ul>}
+          {developerPanel}
           <footer className="match-panel-footer">
             <div className="match-navigation" role="group" aria-label="Review moves">
               <button type="button" aria-label="Starting position" title="Starting position" disabled={shownPly === 0} onClick={() => goTo(0)}>⏮</button>

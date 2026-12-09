@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
 const [url='http://127.0.0.1:5173/',mode='normal']=process.argv.slice(2);
-if(!['normal','legacy-watchdog','watchdog','restart'].includes(mode)) throw Error('Invalid smoke mode');
+if(!['normal','legacy-watchdog','watchdog','restart','belief-continuity'].includes(mode)) throw Error('Invalid smoke mode');
 const chromePath=process.env.CHROME_PATH??(process.platform==='win32'
   ?'C:/Program Files/Google/Chrome/Application/chrome.exe':'chromium');
 const profile=mkdtempSync(join(tmpdir(),'schrodinger-worker-smoke-'));
@@ -83,7 +83,28 @@ async function run() {
     };
     const click=HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click=function(){if(!this.download)click.call(this);};
-    if(${JSON.stringify(mode)}!=='normal'){
+    if(${JSON.stringify(mode)}==='belief-continuity'){
+      let seed=29;
+      const random=Crypto.prototype.getRandomValues;
+      Crypto.prototype.getRandomValues=function(values) {
+        if(values instanceof Uint32Array && values.length===1) {
+          values[0]=seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+          return values;
+        }
+        return random.call(this,values);
+      };
+      window.beliefRequests=[];
+      const post=Worker.prototype.postMessage, ids=new WeakMap();
+      Worker.prototype.postMessage=function(data){
+        if(!ids.has(this)) ids.set(this,window.beliefRequests.length);
+        const observer=data.beliefs.observer;
+        window.beliefRequests.push({worker:ids.get(this),ply:data.beliefs.memory.ply,
+          privateView:data.publicState.roster.every(piece=>!('power' in piece)) &&
+            data.publicState.pieces.every(piece=>('power' in piece)===(piece.side===observer)),
+          remembered:Object.keys(data.beliefs.memory.pieces).length});
+        return post.call(this,data);
+      };
+    } else if(${JSON.stringify(mode)}!=='normal'){
       const Native=window.Worker;
       let count=0;
       class Stalled extends EventTarget {postMessage(){} terminate(){window.workerTerminated=true;}}
@@ -107,10 +128,29 @@ async function run() {
   }
   async function verify() {
     const history=await until(()=>evaluate('document.querySelector(".match-history-header")?.textContent.includes("1 half-move") && document.querySelector(".match-history").textContent'),'AI opening');
+    if(mode==='belief-continuity') {
+      const squares=await evaluate('document.querySelectorAll(".match-square[data-grabbable]").length');
+      let found=false;
+      for(let index=0;index<squares&&!found;index++) {
+        await evaluate(`document.querySelectorAll(".match-square[data-grabbable]")[${index}].click()`);
+        found=await evaluate('!!document.querySelector(".match-target")');
+      }
+      if(!found) throw Error('No available human reply');
+      await evaluate('document.querySelector(".match-target").parentElement.click()');
+      await until(()=>evaluate('document.querySelector(".match-history-header")?.textContent.includes("3 half-moves")'),'second AI move');
+    }
     await click('.match-forfeit');
     await until(()=>evaluate('!!document.querySelector(".result-panel")'),'result panel');
     await evaluate('window.smokeExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.includes("EXPORT GAME")).click()');
     const text=await until(()=>evaluate('window.smokeExport'),'Markdown export');
+    if(mode==='belief-continuity') {
+      const snapshots=text.split('\n').filter(line=>line.startsWith('{"ply"')).map(line=>JSON.parse(line));
+      const requests=await evaluate('window.beliefRequests');
+      if(snapshots.length!==2||snapshots[0].snapshot.ply!==0||snapshots[1].snapshot.ply!==2||
+        requests.length!==2||requests[0].worker!==requests[1].worker||requests[1].ply!==2||
+        requests.some(request=>!request.privateView||request.remembered!==16)||snapshots[1].snapshot.evidence.length===0)
+        throw Error('Belief continuity, privacy or snapshot export check failed');
+    }
     const telemetry=text.split('\n').find(line=>mode==='legacy-watchdog'?line.startsWith('1 | 0 | 0 | 0 |'):line.startsWith('1 | ')&&line.includes('SEARCH')||
       line.startsWith('1 | WORKER_FALLBACK')||line.startsWith('1 | TACTICAL_SHORTCUT')||line.startsWith('1 | PROVEN_MATE')||line.startsWith('1 | FORCED_LEGAL_MOVE'));
     const reason=text.split('\n').find(line=>line.startsWith('- Ply 1,'));

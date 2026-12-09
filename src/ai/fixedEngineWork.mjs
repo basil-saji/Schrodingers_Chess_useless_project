@@ -3,17 +3,14 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import {loadEngineSource} from './loadEngineSource.mjs';
 
 const [reference='463e3eb',trials='5',active='working']=process.argv.slice(2);
 const sourceFor=ref=>ref==='working'?readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8'):
   execFileSync('git',['show',`${ref}:src/game/engine.ts`],{encoding:'utf8'});
 const baselineSource=sourceFor(reference), activeSource=sourceFor(active);
-const load=source=>import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
-  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
-}).outputText).toString('base64'));
 const hash=source=>createHash('sha256').update(source.replaceAll('\r\n','\n')).digest('hex');
-const engines={baseline:await load(baselineSource),working:await load(activeSource)};
+const engines={baseline:await loadEngineSource(baselineSource,reference),working:await loadEngineSource(activeSource,active)};
 const randomFor=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
 const samples=[8,29,137,282,3817,6911,17359,29717].flatMap(seed=>{
   const random=randomFor(seed), engine=engines.baseline;

@@ -449,6 +449,9 @@ describe('advanced search regressions', () => {
     const captured=humans.find(unit=>unit.power==='queen')!;
     const initial=toPublicState(game,'black');
     const beliefs=createBeliefs(initial,'black');
+    // This hand-built legacy snapshot omits the historical positions of the
+    // promoted and captured pieces. Exercise compatibility with its old format.
+    delete beliefs.memory;
     for(const unit of humans) beliefs[unit.id]=[unit.id===promoted.id?'queen':unit.power];
     const ambiguous=humans.find(unit=>unit.power==='bishop')!;
     beliefs[ambiguous.id]=['bishop','knight'];

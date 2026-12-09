@@ -1,14 +1,18 @@
+import {initialMemory, inferMemory, inspectMemory, matchesEvents, projectMemory, remember, type BeliefInspection, type BeliefMemory, type RosterPiece} from '../ai/beliefMemory';
+import {allPowerMask, powerBit, type PowerEvent} from '../ai/jointBelief';
+import {geometricThreatProbability, threatHypotheses, type ThreatHypothesis} from '../ai/threatBelief';
+
 export type Side = 'white' | 'black';
 export type Power = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
 export type Visual = Power;
 export type Square = { row: number; col: number };
 export type Piece = { id: string; side: Side; visual: Visual; power: Power; square: Square; hasMoved: boolean; initialSquare: Square };
-export type Move = { from: Square; to: Square; promotion?: Power; pieceId?: string; capturedPieceId?: string; isCastling?: boolean; isEnPassant?: boolean };
+export type Move = { from: Square; to: Square; promotion?: Power; pieceId?: string; capturedPieceId?: string; isCastling?: boolean; isEnPassant?: boolean; doublePawnAdvance?: boolean };
 export type CastlingRights = { white: { kingSide: boolean; queenSide: boolean }; black: { kingSide: boolean; queenSide: boolean } };
 export type EnPassantState = { target: Square; captureSquare: Square; pawnId: string };
-export type GameState = { pieces: Piece[]; initialPieces?: Piece[]; turn: Side; lastMove?: Move; history: Move[]; castling: CastlingRights; enPassant?: EnPassantState; status: 'playing' | 'over'; winner?: Side; reason?: string; moveNumber: number; promotionsCount?: Record<Side, number>; halfMoveClock?: number; positionCounts?: Record<string, number> };
+export type GameState = { pieces: Piece[]; initialPieces?: Piece[]; turn: Side; lastMove?: Move; history: Move[]; castling: CastlingRights; enPassant?: EnPassantState; status: 'playing' | 'over'; winner?: Side; reason?: string; moveNumber: number; promotionsCount?: Record<Side, number>; halfMoveClock?: number; positionCounts?: Record<string, number>; checkHistory?: (boolean | null)[] };
 export type PublicPiece = Omit<Piece, 'power'> & { power?: Power };
-export type PublicState = { pieces: PublicPiece[]; turn: Side; lastMove?: Move; history: Move[]; castling: Partial<CastlingRights>; enPassant?: EnPassantState; moveNumber: number; promotionsCount: Record<Side, number>; ownKingInCheck?: boolean };
+export type PublicState = { pieces: PublicPiece[]; turn: Side; lastMove?: Move; history: Move[]; castling: Partial<CastlingRights>; enPassant?: EnPassantState; moveNumber: number; promotionsCount: Record<Side, number>; ownKingInCheck?: boolean; roster?: RosterPiece[]; ownCheckHistory?: (boolean | null)[]; ownOriginalPowers?: Record<string, Power> };
 export type RandomSource = () => number;
 
 const powers: Power[] = ['pawn','pawn','pawn','pawn','pawn','pawn','pawn','pawn','knight','knight','bishop','bishop','rook','rook','queen','king'];
@@ -32,7 +36,8 @@ export function createGame(random:RandomSource=secureRandom):GameState{
     for(let col=0;col<8;col+=1)pieces.push({id:`${side}-pawn-${col}`,side,visual:'pawn',power:assigned[8+col],square:{row:pawnRow,col},initialSquare:{row:pawnRow,col},hasMoved:false});
   });
   const initial={pieces,turn:'white' as Side,history:[],castling:freshCastling(),status:'playing' as const,moveNumber:1,promotionsCount:{white:0,black:0},halfMoveClock:0};
-  return {...initial,initialPieces:pieces.map(piece=>({...piece,square:{...piece.square},initialSquare:{...piece.initialSquare}})),positionCounts:{[positionHash(initial)]:1}};
+  return {...initial,initialPieces:pieces.map(piece=>({...piece,square:{...piece.square},initialSquare:{...piece.initialSquare}})),positionCounts:{[positionHash(initial)]:1},
+    checkHistory:[inCheck(initial,'white')]};
 }
 const squareIndex=(square:Square)=>square.row*8+square.col;
 const squares=Array.from({length:64},(_,index)=>Object.freeze({row:index>>3,col:index&7}));
@@ -320,7 +325,10 @@ function applyGeneratedMove(state:GameState,move:Move,piece=at(state,move.from)!
   future.positionCounts={...previousCounts,[nextHash]:occurrences};
   if(recordHistory) {
     const recorded={...move,promotion,pieceId:piece.id,capturedPieceId:captured?.id,
-      isCastling:castleTarget(piece,move.to),isEnPassant:!!ep};
+      isCastling:castleTarget(piece,move.to),isEnPassant:!!ep, doublePawnAdvance: !!future.enPassant};
+    if (state.checkHistory || state.initialPieces) {
+      future.checkHistory = [...(state.checkHistory ?? Array<null>(state.history.length + 1).fill(null)), inCheck(future, nextTurn)];
+    }
     future.lastMove=recorded;
     future.history=[...state.history,recorded];
     future.moveNumber=state.moveNumber+Number(state.turn==='black');
@@ -351,19 +359,20 @@ export function forfeitGame(state:GameState,winner:Side):GameState {
 }
 
 export type BeliefDistribution = Partial<Record<Power, number>>;
-export type BeliefState = Record<string, Power[] | number | Side | BeliefDistribution | Record<Power, number>> & {
+export type BeliefState = Record<string, Power[] | number | Side | BeliefDistribution | Record<Power, number> | BeliefMemory> & {
   promotionsCount: number;
   observer: Side;
   /** Optional confidence data. The candidate arrays remain supported for save compatibility. */
   probabilities?: Record<string, BeliefDistribution>;
   observations?: Record<string, number>;
+  memory?: BeliefMemory;
 };
 const allPowers: Power[] = ['pawn','knight','bishop','rook','queen','king'];
 const standardCapacity: Record<Power, number> = {pawn:8,knight:2,bishop:2,rook:2,queen:1,king:1};
 const value: Record<Power, number> = {pawn:100,knight:320,bishop:330,rook:500,queen:900,king:20000};
 
-function publicMove({from,to,promotion,pieceId,capturedPieceId,isCastling,isEnPassant}:Move):Move {
-  return {from:{...from},to:{...to},promotion,pieceId,capturedPieceId,isCastling,isEnPassant};
+function publicMove({from,to,promotion,pieceId,capturedPieceId,isCastling,isEnPassant,doublePawnAdvance}:Move):Move {
+  return {from:{...from},to:{...to},promotion,pieceId,capturedPieceId,isCastling,isEnPassant,doublePawnAdvance};
 }
 
 export function toPublicState(state:GameState,observer?:Side):PublicState {
@@ -377,7 +386,12 @@ export function toPublicState(state:GameState,observer?:Side):PublicState {
     castling:observer?{[observer]:{...state.castling[observer]}}:{},
     enPassant:enPassant&&{target:{...enPassant.target},captureSquare:{...enPassant.captureSquare},pawnId:enPassant.pawnId},
     moveNumber:state.moveNumber,promotionsCount:{...(state.promotionsCount??{white:0,black:0})},
-    ownKingInCheck:state.turn===observer?inCheck(state,observer):undefined
+    ownKingInCheck:state.turn===observer?inCheck(state,observer):undefined,
+    roster: state.initialPieces?.map(({id,side,visual,initialSquare})=>({id,side,visual,initialSquare:{...initialSquare}})),
+    ownCheckHistory: observer && state.checkHistory?.map((checked, ply) =>
+      ((state.history.length - ply) % 2 === 0 ? state.turn : other(state.turn)) === observer ? checked : null),
+    ownOriginalPowers: observer && state.initialPieces && Object.fromEntries(state.initialPieces
+      .filter(piece => piece.side === observer).map(piece => [piece.id, piece.power])),
   };
 }
 
@@ -418,7 +432,15 @@ export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly M
   return null;
 }
 
-export function createBeliefs(state:{pieces:ReadonlyArray<Pick<PublicPiece,'id'|'side'>>;promotionsCount?:Record<Side,number>},observer:Side):BeliefState{
+type BeliefInput = {pieces:ReadonlyArray<Pick<PublicPiece,'id'|'side'> & Partial<RosterPiece>>;promotionsCount?:Record<Side,number>;roster?:RosterPiece[]};
+
+export function createBeliefs(state:BeliefInput,observer:Side):BeliefState{
+  const roster = (state.roster ?? state.pieces).filter((piece): piece is RosterPiece =>
+    piece.side !== observer && !!piece.visual && !!piece.initialSquare);
+  if (roster.length === 16) {
+    const memory = 'history' in state ? replayBeliefMemory(state as PublicState, observer, roster) : initialMemory(roster);
+    return beliefFromMemory(memory, observer, state.promotionsCount?.[other(observer)] ?? 0);
+  }
   const result:Record<string,Power[]> = {};
   const probabilities:Record<string,BeliefDistribution>={};
   for(const piece of state.pieces.filter(item=>item.side!==observer)) {
@@ -460,8 +482,120 @@ function hasTacticalAlternative(power:Power, moved:PublicPiece, state:PublicStat
   });
 }
 
+function beliefFromMemory(memory:BeliefMemory, observer:Side, promotionsCount:number):BeliefState {
+  const projected = projectMemory(memory);
+  return Object.assign(projected.candidates, {observer, memory, promotionsCount, probabilities: projected.probabilities,
+    observations: Object.fromEntries(Object.entries(memory.pieces).map(([id, piece]) => [id, piece.moves.length]))}) as unknown as BeliefState;
+}
+
+function observePublicTurn(memory:BeliefMemory, previous:PublicState, current:PublicState, observer:Side):BeliefMemory {
+  const move = current.lastMove;
+  const moved = move && previous.pieces.find(piece => piece.id === move.pieceId || same(piece.square, move.from));
+  let movement: Record<string, number> | undefined;
+  let reason: string | undefined;
+  if (moved && moved.side !== observer && move) {
+    let mask = allPowers.reduce((bits, power) => {
+      const allowed = movementShape(power, move.from, move.to, previous, moved.side)
+        && (power !== 'pawn' || move.doublePawnAdvance !== false || Math.abs(move.to.row - move.from.row) !== 2)
+        && (power !== 'pawn' || previous.pieces.some(piece => same(piece.square, move.to)) ||
+          move.from.col === move.to.col || !!move.isEnPassant)
+        && (power !== 'pawn' || move.promotion || move.to.row !== rank(observer));
+      return allowed ? bits | powerBit(power) : bits;
+    }, 0);
+    if (move.isCastling) {
+      mask = powerBit('king');
+      reason = 'Castling';
+    } else if (move.promotion || move.doublePawnAdvance || move.isEnPassant || current.enPassant?.pawnId === moved.id) {
+      mask = powerBit('pawn');
+      reason = move.promotion ? 'Promotion proves original pawn power' : move.isEnPassant ? 'En passant' : 'Public double pawn advance';
+    }
+    const promoted = memory.pieces[moved.id]?.promotion;
+    movement = {[moved.id]: promoted ? (mask & powerBit(promoted.power) ? powerBit('pawn') : 0) : mask};
+    if (move.isCastling) {
+      const rook = previous.pieces.find(piece => piece.square.row === move.from.row && piece.square.col === (move.to.col === 6 ? 7 : 0));
+      if (rook) movement[rook.id] = powerBit('rook');
+    }
+    if (move.isEnPassant && move.capturedPieceId && memory.pieces[move.capturedPieceId]) {
+      movement[move.capturedPieceId] = powerBit('pawn');
+    }
+  } else if (move?.isEnPassant && move.capturedPieceId && memory.pieces[move.capturedPieceId]) {
+    movement = {[move.capturedPieceId]: powerBit('pawn')};
+    reason = 'Captured en passant';
+  }
+  const board = worldFromPublic(current);
+  const ownRoyal = royal(board, observer);
+  const ownMove = moved?.side === observer;
+  const checked = ownMove ? false : current.ownKingInCheck;
+  const threats: Record<string, number> = {};
+  const royalSafety: Record<string, number> = {};
+  if (checked !== undefined && ownRoyal) for (const unit of board.pieces) {
+    if (unit.side === observer) continue;
+    const promoted = move?.pieceId === unit.id && move.promotion || memory.pieces[unit.id]?.promotion?.power;
+    const mask = promoted
+      ? (attacksFrom(board, {...unit, power: promoted}, ownRoyal.square) ? powerBit('pawn') : 0)
+      : allPowers.reduce((bits,power) => attacksFrom(board,{...unit,power},ownRoyal.square) ? bits | powerBit(power) : bits, 0);
+    if (mask) threats[unit.id] = mask;
+    if (moved?.side === other(observer) && isAttacked(board, unit.square, observer)) {
+      royalSafety[unit.id] = allPowerMask ^ powerBit('king');
+    }
+  }
+  return remember(memory,current.history.length,current.pieces,move,movement,checked !== undefined && ownRoyal
+    ? {present:checked,attackers:threats,reason:ownMove ? 'Own legal move leaves royal safe' : undefined} : undefined,reason,royalSafety);
+}
+
+function replayBeliefMemory(view:PublicState, observer:Side, roster:RosterPiece[], previousMemory?:BeliefMemory) {
+  let memory = initialMemory(roster);
+  const fullRoster = view.roster ?? view.pieces;
+  const priorChecks = new Map(previousMemory?.evidence.flatMap(event => event.check === undefined ? [] : [[event.ply, event.check] as const]));
+  const checkAt = (ply:number) => ply === view.history.length ? view.ownKingInCheck :
+    view.ownCheckHistory?.[ply] ?? priorChecks.get(ply);
+  const shown:PublicPiece[] = fullRoster.map(({id,side,visual,initialSquare}) => ({id,side,visual,initialSquare,
+    square:initialSquare, hasMoved:false, ...(side === observer ? {power:view.ownOriginalPowers?.[id] ??
+      view.pieces.find(unit=>unit.id===id)?.power} : {})}));
+  const opening: PublicState = {...view, pieces:shown, history:[], lastMove:undefined, enPassant:undefined, ownKingInCheck:checkAt(0)};
+  let previous = opening;
+  if (opening.ownKingInCheck !== undefined) memory = observePublicTurn(memory, opening, opening, observer);
+  view.history.forEach((move, index) => {
+    const moved = previous.pieces.find(piece => piece.id === move.pieceId || same(piece.square, move.from));
+    const ply = index + 1;
+    const enPassant = moved && (move.doublePawnAdvance || view.enPassant?.pawnId === moved.id && ply === view.history.length)
+      ? enPassantAfter({...moved,power:'pawn'},move.to) : undefined;
+    const pieces = previous.pieces.flatMap(piece => {
+      if (piece.id === move.capturedPieceId) return [];
+      if (piece === moved) return [{...piece,square:move.to,hasMoved:true,
+        ...(piece.side === observer && move.promotion ? {power:move.promotion} : {})}];
+      if (move.isCastling && piece.square.row === move.from.row && piece.square.col === (move.to.col === 6 ? 7 : 0)) {
+        return [{...piece,hasMoved:true,square:{row:piece.square.row,col:move.to.col===6?5:3}}];
+      }
+      return [piece];
+    });
+    const current = {...view,pieces,history:view.history.slice(0,ply),lastMove:move,enPassant,ownKingInCheck:checkAt(ply)};
+    memory = observePublicTurn(memory, previous, current, observer);
+    previous = current;
+  });
+  return memory;
+}
+
 /** Incorporates only public evidence; it never turns a belief into engine ground truth. */
 export function updateBeliefs(previousBeliefs:BeliefState, previous:PublicState, current:PublicState):BeliefState {
+  const {memory, observer} = previousBeliefs;
+  if (!memory) return updateLegacyBeliefs(previousBeliefs,previous,current);
+  if (memory.ply === current.history.length) return previousBeliefs;
+  const roster = (current.roster ?? previous.roster)?.filter(piece => piece.side !== observer);
+  const next = memory.ply === previous.history.length && current.history.length === memory.ply + 1
+    ? observePublicTurn(memory, previous, current, observer)
+    : roster ? replayBeliefMemory(current, observer, roster, memory) : memory;
+  const promotions = current.promotionsCount[other(observer)];
+  const projected = beliefFromMemory(next, observer, promotions);
+  if (Object.values(next.pieces).some(piece => !piece.mask) || !Object.values(projected.probabilities ?? {})
+    .some(distribution => Object.values(distribution).some(probability => probability > 0))) {
+    const reconstructed = roster ? replayBeliefMemory(current, observer, roster, memory) : next;
+    return beliefFromMemory({...reconstructed,recovery:'Contradiction detected; reconstructed from public history'},observer,promotions);
+  }
+  return projected;
+}
+
+function updateLegacyBeliefs(previousBeliefs:BeliefState, previous:PublicState, current:PublicState):BeliefState {
   const next:Record<string,Power[]> = Object.fromEntries(Object.entries(previousBeliefs).filter(([id,candidates])=>Array.isArray(candidates)).map(([id,candidates])=>[id,[...(candidates as Power[])]]));
   const probabilities:Record<string,BeliefDistribution>=Object.fromEntries(Object.entries(previousBeliefs.probabilities??{}).map(([id,distribution])=>[id,{...distribution}]));
   const observations={...(previousBeliefs.observations??{})};
@@ -630,10 +764,69 @@ function weightedOrder(options:Power[],pieceId:string,beliefs:BeliefState,random
 
 type Particle=Record<string,Power>;
 export type BeliefPosterior={particles:Particle[]};
+type BeliefWork={inferenceMs:number; samplingMs:number};
+
+function beliefWorlds(publicState:PublicState, beliefs:BeliefState, count:number, random:RandomSource,
+  deadline:number, posterior?:BeliefPosterior, stopBeforeReconstruction=false, work?:BeliefWork) {
+  const started=performance.now();
+  const memory=beliefs.memory!;
+  const base=worldFromPublic(publicState);
+  const constraints:Record<string,number>={};
+  for (const [id,piece] of Object.entries(memory.pieces)) {
+    const visible=publicState.pieces.find(unit=>unit.id===id);
+    const allowed=beliefs[id];
+    const currentMask=visible?.power ? powerBit(visible.power) : Array.isArray(allowed)
+      ? allowed.reduce((mask,power)=>mask|powerBit(power),0) : allPowerMask;
+    if (piece.promotion) constraints[id]=currentMask&powerBit(piece.promotion.power) ? powerBit('pawn') : 0;
+    else constraints[id]=currentMask;
+  }
+  const inference=inferMemory(memory,constraints);
+  const sampledAt=performance.now();
+  const worlds:GameState[]=[];
+  const particles:Particle[]=[];
+  const restored=new Map<string,GameState>();
+  const countLimit=posterior&&base.pieces.filter(piece=>piece.side!==beliefs.observer)
+    .every(piece=>Array.isArray(beliefs[piece.id])&&(beliefs[piece.id] as Power[]).length===1) ? 1 : count;
+  for (let attempts=0; attempts<count*24 && worlds.length<countLimit && performance.now()<deadline; attempts++) {
+    const assignment=inference.model.sample(random);
+    if (!assignment) break;
+    if (inference.method!=='exact'&&!matchesEvents(assignment,inference.clauses)) continue;
+    const pieces=base.pieces.map(piece=>assignment[piece.id]?
+      {...piece,power:memory.pieces[piece.id].promotion?.power??assignment[piece.id]} : piece);
+    const world={...base,pieces};
+    if (publicState.ownKingInCheck!==undefined && inCheck(world,beliefs.observer)!==publicState.ownKingInCheck) continue;
+    if (publicState.turn===beliefs.observer && publicState.lastMove?.pieceId &&
+      memory.pieces[publicState.lastMove.pieceId] && inCheck(world,other(beliefs.observer))) continue;
+    if (stopBeforeReconstruction && performance.now()>=deadline) break;
+    const signature=pieces.map(piece=>piece.power).join('/');
+    let position=restored.get(signature);
+    if (!position) {
+      position=reconstructHistory(world,beliefs.observer);
+      restored.set(signature,position);
+    }
+    worlds.push(position);
+    particles.push(assignment);
+  }
+  if (posterior) posterior.particles=particles;
+  if (work) {
+    work.inferenceMs=sampledAt-started;
+    work.samplingMs=performance.now()-sampledAt;
+  }
+  return worlds;
+}
 
 /** Completes hidden powers subject to candidate sets and per-side global capacities. */
 export function sampledWorlds(publicState:PublicState, beliefs:BeliefState, count=2, random:RandomSource=secureRandom,
-  deadline=Infinity,posterior?:BeliefPosterior,stopBeforeReconstruction=false):GameState[] {
+  deadline=Infinity,posterior?:BeliefPosterior,stopBeforeReconstruction=false,work?:BeliefWork):GameState[] {
+  if (beliefs.memory?.ply===publicState.history.length) {
+    return beliefWorlds(publicState,beliefs,count,random,deadline,posterior,stopBeforeReconstruction,work);
+  }
+  if (beliefs.memory && publicState.roster) {
+    const roster=publicState.roster.filter(piece=>piece.side!==beliefs.observer);
+    const restored=replayBeliefMemory(publicState,beliefs.observer,roster,beliefs.memory);
+    const revised=beliefFromMemory(restored,beliefs.observer,beliefs.promotionsCount);
+    return beliefWorlds(publicState,revised,count,random,deadline,posterior,stopBeforeReconstruction,work);
+  }
   const hidden=publicState.pieces.filter(piece=>piece.power===undefined);
   const base=worldFromPublic(publicState);
   if(!hidden.length) return [reconstructHistory(base,beliefs.observer)];
@@ -1329,7 +1522,10 @@ type RootEvidence = {
   searchedDepth?:number; tacticalExtensions?:number; forcedMatePlies?:number; sharedReplyScore?:number; screenedWorlds?:number;
   forecast?:RootForecast; policyRank?:number; directedRisk?:{probes:number;worstLoss:number;adjustment:number};
   validation?:{originalWins:number;representatives:TerminalProbe[];stress:StressProbe[];adjustment:number};
+  beliefRisk?: BeliefRisk;
 };
+type BeliefRisk = {geometricProbability?:number; attackers:ThreatHypothesis[]; legalProbes:number;
+  illegalRootProbes:number; worstVerifiedLoss:number; estimatedExtraLoss:number; adjustment?:number};
 export type WorldEvidence = {status:'evaluated';score:number}|{status:'illegal'|'not-generated'|'not-screened'};
 export type AiCandidate = {move:Move;perWorld:number[];average:number|null;worldEvidence?:WorldEvidence[];evidence?:RootEvidence};
 
@@ -1466,7 +1662,8 @@ function validateTerminalClaims(view:PublicState,beliefs:BeliefState,ranked:AiCa
   }
   const adjusted=peers.map((candidate,index)=>{
     const updated=changed.get(candidate)??candidate, evidence=updated.evidence!;
-    return {updated,index,score:evidence.policyRank!-(evidence.directedRisk?.adjustment??0)*1000+(evidence.validation?.adjustment??0)};
+    return {updated,index,score:evidence.policyRank!-((evidence.directedRisk?.adjustment??0)
+      +(evidence.beliefRisk?.adjustment??0))*1000+(evidence.validation?.adjustment??0)};
   }).sort((a,b)=>b.score-a.score||a.index-b.index);
   return finish('complete',[...adjusted.map(item=>item.updated),...ranked.slice(peers.length)],work.length);
 }
@@ -1514,6 +1711,80 @@ function applyDirectedRisk(view:PublicState,beliefs:BeliefState,leaders:AiCandid
   return [...reconsidered.map(item=>item.candidate),...ranked.slice(leaders.length)];
 }
 
+/** Inspect geometry on public occupancy before testing legal exchanges in targeted worlds. */
+function threatsAfterIntent(board:GameState, beliefs:BeliefState, move:Move) {
+  const mover=at(board,move.from);
+  if(!mover) return [];
+  const after=simulate(board,mover,move.to,move.promotion);
+  const targets=after.pieces.filter(piece=>piece.side===beliefs.observer&&
+    (piece.power==='king'||piece.power==='queen'||piece.id===mover.id&&value[piece.power]>=value.rook));
+  const attacks=after.pieces.filter(piece=>piece.side!==beliefs.observer).flatMap(piece=>{
+    const available=beliefs[piece.id];
+    if (!Array.isArray(available)) return [];
+    return available.flatMap(power=>targets.filter(target=>attacksFrom(after,{...piece,power},target.square))
+      .map(target=>({id:piece.id,target:target.id,power,royal:target.power==='king'})));
+  });
+  return threatHypotheses(attacks,beliefs.probabilities);
+}
+
+export function inspectPublicThreats(view:PublicState, beliefs:BeliefState, move:Move) {
+  return threatsAfterIntent(worldFromPublic(view),beliefs,move);
+}
+
+function screenBeliefRisk(view:PublicState, beliefs:BeliefState, leaders:AiCandidate[], ranked:AiCandidate[],
+  threats:Map<string, ThreatHypothesis[]>, worlds:GameState[], deadline:number, random?:RandomSource) {
+  const reconsidered: {candidate:AiCandidate; rank:number}[]=[];
+  for(const candidate of leaders) {
+    const evidence=candidate.evidence!;
+    const attackers=threats.get(moveKey(candidate.move))??[];
+    const risk:BeliefRisk={attackers,legalProbes:0,illegalRootProbes:0,worstVerifiedLoss:0,estimatedExtraLoss:0};
+    const verified:{attack:ThreatHypothesis;loss:number}[]=[];
+    if(attackers.length&&performance.now()<deadline) {
+      risk.geometricProbability=geometricThreatProbability(beliefs.memory!,attackers);
+      const targeted=[...attackers].sort((a,b)=>Number(worlds.some(world=>world.pieces.some(piece=>piece.id===a.id&&piece.power===a.power)))
+        -Number(worlds.some(world=>world.pieces.some(piece=>piece.id===b.id&&piece.power===b.power))));
+      for(const attack of targeted.slice(0,2)) {
+        if(performance.now()>=deadline) break;
+        const [world]=sampledWorlds(view,{...beliefs,[attack.id]:[attack.power]},1,random,deadline,undefined,true);
+        if(!world) continue;
+        const position=applyMove(world,candidate.move);
+        if(!position) { risk.illegalRootProbes++; continue; }
+        if(position.status==='over') continue;
+        const attacker=position.pieces.find(unit=>unit.id===attack.id);
+        const victim=position.pieces.find(unit=>unit.id===attack.target);
+        if(!attacker||!victim||!legalMoves(position,attacker).some(target=>same(target,victim.square))) continue;
+        risk.legalProbes++;
+        let worst=0;
+        for(const reply of moveChoices(attacker,victim.square)) {
+          const gain=exchangeGain(victim,reply.promotion);
+          const after={...simulate(position,attacker,reply.to,reply.promotion),turn:other(position.turn)};
+          const loss=victim.power==='king'?MATE_SCORE-2:gain-recaptureGain(after,reply.to,6,gain);
+          worst=Math.max(worst,loss);
+        }
+        risk.worstVerifiedLoss=Math.max(risk.worstVerifiedLoss,worst);
+        if(worst>evidence.worstReplyLoss) verified.push({attack,loss:worst-evidence.worstReplyLoss});
+      }
+    }
+    if(verified.length) {
+      verified.sort((a,b)=>b.loss-a.loss);
+      const [first,second]=verified;
+      const union=second&&performance.now()<deadline
+        ?geometricThreatProbability(beliefs.memory!,[first.attack,second.attack]):undefined;
+      const marginalLowerBound=Math.max(...verified.map(({attack,loss})=>attack.marginal*loss));
+      // A probe demonstrates a feasible legal exchange. Discount the extrapolation
+      // to other worlds with that attacker even when the power event is exact.
+      risk.estimatedExtraLoss=0.5*(second&&union!==undefined
+        ?first.attack.marginal*(first.loss-second.loss)+union*second.loss:marginalLowerBound);
+    }
+    const base=evidence.forecast?.positionalMean??0;
+    risk.adjustment=positionalUtility(base)-positionalUtility(base-risk.estimatedExtraLoss);
+    reconsidered.push({candidate:{...candidate,evidence:{...evidence,beliefRisk:risk}},
+      rank:(evidence.policyRank??0)-risk.adjustment*1000});
+  }
+  reconsidered.sort((a,b)=>b.rank-a.rank);
+  return [...reconsidered.map(item=>item.candidate),...ranked.slice(leaders.length)];
+}
+
 export type DecisionSource='PROVEN_MATE'|'FORCED_LEGAL_MOVE'|'COMPLETED_SEARCH'|'PARTIAL_SEARCH'|'TACTICAL_SHORTCUT'|'BUDGET_FALLBACK'|'WORKER_FALLBACK'|'ERROR_FALLBACK';
 export type AiSearchReport = {
   elapsedMs:number; completedDepth:number; nodes:number; ttHits:number; ttStores:number; quiescenceNodes:number;
@@ -1536,6 +1807,7 @@ export type AiDecisionDiagnostics = {
   excludedRoots?:{incomplete:number;legalityCoverage:number;mateRisk:number};
   layers?:Array<{depth:number;allocated:number;completed:number}>;
   usablePartialDepth?:number;
+  belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; inferenceMs:number; samplingMs:number; threatMs:number; selectedRisk?:BeliefRisk};
 };
 export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean;
   experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode };
@@ -1559,7 +1831,13 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   const deadlineEnabled=budget>0;
   const grace=Math.min(100,Math.max(0,options.graceMs??AI_SEARCH_GRACE_MS),budget*0.1);
   const interrupted=new Set<NonNullable<AiSearchReport['interruptedStages']>[number]>();
-  const worlds=sampledWorlds(publicState,beliefs,3,options.random,deadlineEnabled?deadline:Infinity,options.posterior);
+  if (beliefs.memory && beliefs.memory.ply!==publicState.history.length && publicState.roster) {
+    const roster=publicState.roster.filter(piece=>piece.side!==aiSide);
+    const restored=replayBeliefMemory(publicState,aiSide,roster,beliefs.memory);
+    beliefs=beliefFromMemory({...restored,recovery:'Caught up from public history'},aiSide,publicState.promotionsCount[other(aiSide)]);
+  }
+  const beliefWork={inferenceMs:0,samplingMs:0};
+  const worlds=sampledWorlds(publicState,beliefs,3,options.random,deadlineEnabled?deadline:Infinity,options.posterior,false,beliefWork);
   const afterBelief=performance.now();
   if(deadlineEnabled&&afterBelief>=deadline) interrupted.add('belief');
   const assignments=worlds.map(world=>world.pieces.map(piece=>piece.power).join('/'));
@@ -1578,7 +1856,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     if(!policy) return;
     const outcomes=evidence.flatMap((item,index)=>{
       const position=positions[index];
-      return item.status==='evaluated'&&position&&assignments.indexOf(assignments[index])===index?
+      return item.status==='evaluated'&&position&&(beliefs.memory||assignments.indexOf(assignments[index])===index)?
         [rootOutcome(item.score,{over:position.status==='over',winner:position.winner},aiSide)]:[];
     });
     return outcomes.length?forecastRoot(outcomes,policy,!resolved):undefined;
@@ -1608,16 +1886,28 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   }
   const afterGeneration=performance.now();
   if(!generatedComplete) interrupted.add('generation');
+  const beliefThreats=new Map<string,ThreatHypothesis[]>();
+  const threatStarted=performance.now();
+  if(beliefs.memory&&!resolved&&options.threatDirected!==false) {
+    const board=worldFromPublic(publicState);
+    const until=deadlineEnabled?Math.min(deadline,threatStarted+Math.min(12,budget*0.04)):Infinity;
+    for(const [id,{move}] of candidates) {
+      if(performance.now()>=until) break;
+      beliefThreats.set(id,threatsAfterIntent(board,beliefs,move));
+    }
+  }
+  let threatMs=performance.now()-threatStarted;
   // Screen the most promising legal intents first. This ordering is a work queue,
   // separate from the reported tactical score for each sampled position.
   const screeningQueue=[...candidates.values()].map(candidate=>{
     if(policy) {
       const outcomes=candidate.positions.flatMap((position,index)=>{
-        if(!position||assignments.indexOf(assignments[index])!==index) return [];
+        if(!position||!beliefs.memory&&assignments.indexOf(assignments[index])!==index) return [];
         const score=basePositionScore(position,aiSide)-basePositionScore(worlds[index],aiSide);
         return [rootOutcome(score,{over:position.status==='over',winner:position.winner},aiSide)];
       });
-      return {candidate,priority:outcomes.length?forecastRoot(outcomes,policy,!resolved).priority*1000:-Infinity};
+      const plausibility=Math.max(0,...(beliefThreats.get(moveKey(candidate.move))??[]).map(attack=>attack.marginal));
+      return {candidate,priority:outcomes.length?forecastRoot(outcomes,policy,!resolved).priority*1000-plausibility*28:-Infinity};
     }
     const estimates=candidate.positions.flatMap((position,index)=>{
       if(!position) return [];
@@ -1717,7 +2007,8 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
   const directed=!!policy&&!resolved&&searchable.length>1&&(options.threatDirected??(integrated&&
-    searchable.slice(0,3).some(candidate=>candidate.evidence.worstReplyLoss>=value.rook||!!candidate.evidence.forecast?.wins)));
+    (beliefs.memory&&[...beliefThreats.values()].some(attackers=>attackers.length)||
+    searchable.slice(0,3).some(candidate=>candidate.evidence.worstReplyLoss>=value.rook||!!candidate.evidence.forecast?.wins))));
   const requestedValidation=options.experimentalTerminalValidation;
   const verifyContestedWin=integrated&&!requestedValidation&&searchable.slice(0,2).some(contestedWin);
   const validation=policy==='expected'&&!resolved&&deadlineEnabled&&searchable.length>1?
@@ -1879,7 +2170,11 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     const firstExcluded=leaders.findIndex(candidate=>
       !candidate.evidence?.forecast||candidate.evidence.searchedDepth!==finalCandidateScores[0].evidence?.searchedDepth);
     if(firstExcluded>=0) leaders.length=firstExcluded;
-    finalCandidateScores=applyDirectedRisk(publicState,beliefs,leaders,finalCandidateScores,directedDeadline,options.random);
+    const probing=performance.now();
+    finalCandidateScores=beliefs.memory
+      ?screenBeliefRisk(publicState,beliefs,leaders,finalCandidateScores,beliefThreats,worlds,directedDeadline,options.random)
+      :applyDirectedRisk(publicState,beliefs,leaders,finalCandidateScores,directedDeadline,options.random);
+    threatMs+=performance.now()-probing;
   }
   let terminalValidation:TerminalValidationReport|undefined;
   if(validation&&!finalCandidateScores[0]?.evidence?.forcedMatePlies&&(!verifyContestedWin||contestedWin(finalCandidateScores[0]))) {
@@ -1889,6 +2184,16 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   }
   timedOut=interrupted.size>0;
   const selected=finalCandidateScores[0];
+  if(diagnostics&&beliefs.memory) {
+    const snapshot=inspectMemory(beliefs.memory);
+    diagnostics.belief={snapshot, ...beliefWork, threatMs,
+      sampling:snapshot.method==='exact'?'conditional completion, independent equal-weight draws with replacement':
+        'factorized proposal with rejection on public check clauses, independent retained draws',
+      worlds:worlds.map(world=>Object.keys(snapshot.pieces).map(id=>world.pieces.find(piece=>piece.id===id)?.power)
+        .filter((power):power is Power=>power!==undefined)),
+      selectedRisk:selected?.evidence?.beliefRisk ?? (selected && beliefThreats.has(moveKey(selected.move)) ?
+        {attackers:beliefThreats.get(moveKey(selected.move))!,legalProbes:0,illegalRootProbes:0,worstVerifiedLoss:0,estimatedExtraLoss:0} : undefined)};
+  }
   const source:DecisionSource=selected?.evidence?.forcedMatePlies?'PROVEN_MATE':forcedLegal?'FORCED_LEGAL_MOVE':
     completedDepth?(attemptedDepth>completedDepth?'PARTIAL_SEARCH':'COMPLETED_SEARCH'):
     attemptedDepth?'PARTIAL_SEARCH':selected&&(!timedOut||selected.evidence?.screenedWorlds)?'TACTICAL_SHORTCUT':'BUDGET_FALLBACK';
@@ -1896,7 +2201,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   return {elapsedMs:end-startTime,completedDepth,...telemetry,sampledWorlds:worlds.length,perWorldRootScores:selected?.perWorld??[],
     finalCandidateScores,selectedMove:selected?.move??null,timedOut,rootCandidates:ordered.length,source,attemptedDepth,mateNodes:mateWork.nodes,
     termination:source==='PROVEN_MATE'?'exhaustive mate proof':forcedLegal?'only legal move in resolved position':
-      context.timedOut?'main search allotment':!selected?'no ranked intent':
+      context.timedOut?'main search allotment':!worlds.length&&beliefs.memory?'no sampled world satisfied public evidence within limits':!selected?'no ranked intent':
       interrupted.size?`${[...interrupted].join(', ')} interrupted`:
       stable>=2?'stable leading move':'search or tactical screening complete',
     screenedCandidates:ordered.filter(candidate=>candidate.evidence.screenedWorlds).length,deeplySearchedWorlds:searchedWorlds.size,
