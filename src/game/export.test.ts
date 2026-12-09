@@ -58,6 +58,19 @@ describe('game debug export', () => {
     expect(markdown).toContain('- End reason: Forfeit');
   });
 
+  it('exports build provenance and effective budget for ordinary and unobserved workers', async () => {
+    const game=createGame(()=>0.3), view=toPublicState(game,game.turn);
+    const report=await chooseAiMoveReport(view,createBeliefs(view,game.turn),{timeBudgetMs:0,diagnostics:true,random:()=>0.5});
+    const handled={...report,ply:1,diagnostics:{...report.diagnostics,configuredBudgetMs:1800,effectiveBudgetMs:1750,
+      graceAllowanceMs:45,watchdogMs:1915,workerBuild:{commit:'ref-for-test',worker:'worker-for-test',engine:'engine-for-test'}}};
+    const text=buildGameExport(forfeitGame(game,'black'),{humanSide:'white',aiSide:'black',
+      telemetry:[handled,{...handled,ply:2,diagnostics:{configuredBudgetMs:1800,watchdogMs:1915}}]});
+    expect(text).toContain('- Client build commit:');
+    expect(text).toContain('worker build ref-for-test/worker-for-test (engine engine-for-test)');
+    expect(text).toContain('budget configured/effective/grace/watchdog 1800/1750.0/45.0/1915 ms');
+    expect(text).toContain('worker build unobserved');
+  });
+
   it('reconstructs all original pieces at initial squares using actual powers', () => {
     const game = createGame(() => 0.2);
     const original = game.initialPieces!;

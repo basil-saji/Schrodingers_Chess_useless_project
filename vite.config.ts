@@ -1,15 +1,31 @@
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { buildProvenance } from './src/ai/buildProvenance.mjs';
+
+const build = buildProvenance();
 
 export default defineConfig({
+  define: {
+    __SCHRODINGER_BUILD__: JSON.stringify(build.identity),
+  },
   plugins: [
+    {
+      name: 'schrodinger-refresh-build-identity',
+      apply: 'serve',
+      async handleHotUpdate({ file, server }) {
+        if (build.sources.includes(normalizePath(file))) {
+          await server.restart();
+          return [];
+        }
+      },
+    },
     react(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
         name: "Schrödinger's Chess",
-        short_name: 'Schrödinger Chess',
+        short_name: 'Schrodinger Chess',
         description: 'Human versus AI chess with hidden movement powers.',
         theme_color: '#1d2733',
         background_color: '#101820',

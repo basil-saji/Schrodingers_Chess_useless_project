@@ -1,7 +1,8 @@
 // From the repository root: node src/ai/compareEngines.mjs 92682ff,cdf2354 80,1800 0 8,29
 // A ply cap of 0 runs to a rules result. Run tactical fixtures with --tactics-only.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -24,14 +25,19 @@ const settings = isMainThread ? {
   memoryCapped:flag('memory-mb',undefined)!==undefined,
   ablation:new Set((flag('ablate',process.argv.includes('--no-planner')?'planning':'')).split(',').filter(Boolean)),
   reference:process.argv.includes('--reference'), tacticalOnly:process.argv.includes('--tactics-only'),
+  resume:flag('resume',null),
   quality:process.argv.includes('--quality'), chosenTactics:process.argv.includes('--tactics')||process.argv.includes('--tactics-only'),
 } : workerData.settings;
 const load = source => import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
 }).outputText).toString('base64'));
-const current = await load(readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8'));
+const currentSource=readFileSync(new URL('../game/engine.ts',import.meta.url),'utf8');
+const current = await load(currentSource);
+const engineId=createHash('sha256').update(currentSource).digest('hex');
+const references=Object.fromEntries(settings.refs.map(ref=>[ref,
+  execFileSync('git',['rev-parse','--verify',ref+'^{commit}'],{encoding:'utf8'}).trim()]));
 const baselines = Object.fromEntries(await Promise.all(settings.refs.map(async ref=>[ref,await load(
-  execFileSync('git',['show',ref+':src/game/engine.ts'],{encoding:'utf8'}))])));
+  execFileSync('git',['show',references[ref]+':src/game/engine.ts'],{encoding:'utf8'}))])));
 const rand=n=>()=>((n=(Math.imul(n,1664525)+1013904223)>>>0)/2**32);
 const other=side=>side==='white'?'black':'white';
 const values={pawn:100,knight:320,bishop:330,rook:500,queen:900,king:1000000};
@@ -190,17 +196,30 @@ function summarize(games) {
 if(!isMainThread) {
   for(const task of workerData.tasks) parentPort.postMessage(await play(task));
 } else for(const ref of settings.refs) for(const budget of settings.budgets) {
+  const checkpoint=(game)=>JSON.stringify([engineId,references[game.ref],game.budget,game.seed,game.advancedSide,
+    settings.plies,settings.reference,settings.quality,[...settings.ablation].sort(),settings.jobs,settings.memoryCapped?settings.memoryMb:null]);
+  const saved=new Map(settings.resume&&existsSync(settings.resume)?readFileSync(settings.resume,'utf8').trim().split(/\r?\n/)
+    .filter(Boolean).map(line=>{const row=JSON.parse(line);return [row.key,row.game];}):[]);
   const games=[];
+  const collect=game=>{
+    games.push(game);
+    if(settings.resume&&game.result!=='unfinished') appendFileSync(settings.resume,JSON.stringify({key:checkpoint(game),game})+'\n');
+  };
   if(!settings.tacticalOnly) {
     const deadline=Date.now()+settings.wallMs;
-    const tasks=settings.seeds.flatMap(seed=>['white','black'].map(advancedSide=>({ref,budget,seed,advancedSide,deadline})));
+    const tasks=settings.seeds.flatMap(seed=>['white','black'].map(advancedSide=>({ref,budget,seed,advancedSide,deadline})))
+      .filter(task=>{
+        const existing=saved.get(checkpoint(task));
+        if(existing) games.push(existing);
+        return !existing;
+      });
     if(settings.jobs===1&&!settings.memoryCapped) {
-      for(const task of tasks) games.push(await play(task));
+      for(const task of tasks) collect(await play(task));
     } else {
       await Promise.all(Array.from({length:settings.jobs},(_,index)=>new Promise((resolve,reject)=>{
         const worker=new Worker(new URL(import.meta.url),{workerData:{settings,tasks:tasks.filter((_,order)=>order%settings.jobs===index)},
           resourceLimits:{maxOldGenerationSizeMb:settings.memoryMb},execArgv:[]});
-        worker.on('message',result=>games.push(result));
+        worker.on('message',collect);
         worker.on('error',reject);
         worker.on('exit',code=>code===0?resolve():reject(new Error('Benchmark worker exited '+code)));
       })));
@@ -208,5 +227,5 @@ if(!isMainThread) {
   }
   const result=summarize(games);
   if(settings.chosenTactics) result.tactics=await tactics(ref,budget);
-  console.log(JSON.stringify({ref,budget,workers:settings.jobs,ablation:[...settings.ablation],...result}));
+  console.log(JSON.stringify({ref,baselineCommit:references[ref],budget,workers:settings.jobs,ablation:[...settings.ablation],...result}));
 }

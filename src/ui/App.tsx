@@ -110,7 +110,7 @@ export function App() {
     try {
       workerRef.current ??= new Worker(new URL('../ai/ai.worker.ts', import.meta.url), { type:'module' });
     } catch {
-      resolve(workerFallbackReport('ERROR_FALLBACK',performance.now()-started));
+      resolve({...workerFallbackReport('ERROR_FALLBACK',performance.now()-started),termination:'worker construction failed'});
       return;
     }
     const worker = workerRef.current;
@@ -134,7 +134,8 @@ export function App() {
       if(performance.now()>=hardDeadline) onWatchdog();
       else settle(event.data);
     };
-    const onError = () => settle(workerFallbackReport('ERROR_FALLBACK',performance.now()-started));
+    const errorReport=(termination:string)=>({...workerFallbackReport('ERROR_FALLBACK',performance.now()-started),termination});
+    const onError = () => settle(errorReport('worker error event'));
     const onWatchdog=()=>settle(workerFallbackReport('WORKER_FALLBACK',performance.now()-started));
     const timer = window.setTimeout(onWatchdog,Math.max(0,hardDeadline-performance.now()));
     cancelAiRef.current = onError;
@@ -147,7 +148,7 @@ export function App() {
         softDeadline:performance.timeOrigin+softDeadline});
       postMessage=performance.now()-sendStarted;
     }
-    catch { onError(); }
+    catch { settle(errorReport('worker request serialization failed')); }
   });
 
   const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side,started=performance.now()) => {
@@ -170,7 +171,9 @@ export function App() {
         ?'BUDGET_FALLBACK':analysis.source==='PROVEN_MATE'&&!sameProof?'TACTICAL_SHORTCUT':analysis.source;
       const elapsedMs=performance.now()-started;
       const transport=analysis.transport&&{...analysis.transport,apply:applyMs,preparation:preparationMs};
-      setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
+      const diagnostics={...analysis.diagnostics,configuredBudgetMs:AI_SEARCH_TIME_BUDGET_MS,
+        watchdogMs:AI_SEARCH_TIME_BUDGET_MS+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS};
+      setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,diagnostics,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
         selectedMove:move,ply,explanation,source,matePlies:sameProof,
         proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],
         termination:accepted.fallback&&source==='BUDGET_FALLBACK'?'no ranked intent passed rules validation':analysis.termination}]);

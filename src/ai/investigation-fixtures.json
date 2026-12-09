@@ -1,0 +1,3394 @@
+[
+  {
+    "id": "08-49-19",
+    "observer": "white",
+    "mapping": [
+      [
+        "b",
+        "a8",
+        "rook",
+        "rook"
+      ],
+      [
+        "b",
+        "b8",
+        "knight",
+        "rook"
+      ],
+      [
+        "b",
+        "c8",
+        "bishop",
+        "bishop"
+      ],
+      [
+        "b",
+        "d8",
+        "queen",
+        "king"
+      ],
+      [
+        "b",
+        "e8",
+        "king",
+        "knight"
+      ],
+      [
+        "b",
+        "f8",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "b",
+        "g8",
+        "knight",
+        "bishop"
+      ],
+      [
+        "b",
+        "h8",
+        "rook",
+        "knight"
+      ],
+      [
+        "b",
+        "a7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "b7",
+        "pawn",
+        "queen"
+      ],
+      [
+        "b",
+        "c7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "d7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "e7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "f7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "g7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "h7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "a2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "b2",
+        "pawn",
+        "bishop"
+      ],
+      [
+        "w",
+        "c2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "d2",
+        "pawn",
+        "knight"
+      ],
+      [
+        "w",
+        "e2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "f2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "g2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "h2",
+        "pawn",
+        "king"
+      ],
+      [
+        "w",
+        "a1",
+        "rook",
+        "bishop"
+      ],
+      [
+        "w",
+        "b1",
+        "knight",
+        "knight"
+      ],
+      [
+        "w",
+        "c1",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "w",
+        "d1",
+        "queen",
+        "queen"
+      ],
+      [
+        "w",
+        "e1",
+        "king",
+        "rook"
+      ],
+      [
+        "w",
+        "f1",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "w",
+        "g1",
+        "knight",
+        "rook"
+      ],
+      [
+        "w",
+        "h1",
+        "rook",
+        "pawn"
+      ]
+    ],
+    "moves": [
+      [
+        "e2",
+        "e3",
+        null,
+        null
+      ],
+      [
+        "d7",
+        "d5",
+        null,
+        null
+      ],
+      [
+        "d1",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "g7",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h3",
+        null,
+        null
+      ],
+      [
+        "c8",
+        "h3",
+        null,
+        "white d1"
+      ],
+      [
+        "g2",
+        "h3",
+        null,
+        "black c8"
+      ],
+      [
+        "e7",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "b2",
+        "e5",
+        null,
+        "black e7"
+      ],
+      [
+        "f7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "f6",
+        null,
+        "black f7"
+      ],
+      [
+        "e8",
+        "f6",
+        null,
+        "white b2"
+      ],
+      [
+        "g1",
+        "g6",
+        null,
+        "black g7"
+      ],
+      [
+        "h7",
+        "g6",
+        null,
+        "white g1"
+      ],
+      [
+        "c2",
+        "c4",
+        null,
+        null
+      ],
+      [
+        "d8",
+        "e8",
+        null,
+        null
+      ],
+      [
+        "f2",
+        "f4",
+        null,
+        null
+      ],
+      [
+        "b8",
+        "d8",
+        null,
+        null
+      ],
+      [
+        "c4",
+        "d5",
+        null,
+        "black d7"
+      ],
+      [
+        "d8",
+        "d5",
+        null,
+        "white c2"
+      ],
+      [
+        "a1",
+        "f6",
+        null,
+        "black e8"
+      ],
+      [
+        "d5",
+        "a5",
+        null,
+        null
+      ],
+      [
+        "b1",
+        "c3",
+        null,
+        null
+      ],
+      [
+        "a5",
+        "a2",
+        null,
+        "white a2"
+      ],
+      [
+        "c3",
+        "a2",
+        null,
+        "black b8"
+      ],
+      [
+        "b7",
+        "h1",
+        null,
+        "white h1"
+      ],
+      [
+        "h2",
+        "h1",
+        null,
+        "black b7"
+      ],
+      [
+        "c7",
+        "c5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "g8",
+        "a2",
+        null,
+        "white b1"
+      ],
+      [
+        "e5",
+        "h8",
+        null,
+        "black h8"
+      ],
+      [
+        "c5",
+        "c4",
+        null,
+        null
+      ],
+      [
+        "h8",
+        "c3",
+        null,
+        null
+      ],
+      [
+        "a2",
+        "b3",
+        null,
+        null
+      ],
+      [
+        "d2",
+        "b3",
+        null,
+        "black g8"
+      ],
+      [
+        "c4",
+        "b3",
+        null,
+        "white d2"
+      ],
+      [
+        "e3",
+        "e4",
+        null,
+        null
+      ],
+      [
+        "a7",
+        "a5",
+        null,
+        null
+      ],
+      [
+        "c3",
+        "a5",
+        null,
+        "black a7"
+      ],
+      [
+        "a8",
+        "a5",
+        null,
+        "white a1"
+      ],
+      [
+        "e1",
+        "e3",
+        null,
+        null
+      ],
+      [
+        "a5",
+        "a1",
+        null,
+        null
+      ],
+      [
+        "e3",
+        "b3",
+        null,
+        "black c7"
+      ],
+      [
+        "a1",
+        "c1",
+        null,
+        "white c1"
+      ],
+      [
+        "b3",
+        "b8",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "f7",
+        null,
+        null
+      ],
+      [
+        "b8",
+        "b7",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "g8",
+        null,
+        null
+      ],
+      [
+        "h1",
+        "g2",
+        null,
+        null
+      ],
+      [
+        "c1",
+        "c4",
+        null,
+        null
+      ],
+      [
+        "f4",
+        "f5",
+        null,
+        null
+      ],
+      [
+        "c4",
+        "e4",
+        null,
+        "white e2"
+      ],
+      [
+        "f5",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "e4",
+        "f4",
+        null,
+        null
+      ],
+      [
+        "f1",
+        "f2",
+        null,
+        null
+      ],
+      [
+        "f4",
+        "f6",
+        null,
+        "white f2"
+      ],
+      [
+        "b7",
+        "b8",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "f2",
+        null,
+        "white f1"
+      ],
+      [
+        "g2",
+        "f2",
+        null,
+        "black a8"
+      ],
+      [
+        "g8",
+        "g7",
+        null,
+        null
+      ],
+      [
+        "f2",
+        "f3",
+        null,
+        null
+      ],
+      [
+        "f8",
+        "f7",
+        null,
+        null
+      ],
+      [
+        "b8",
+        "e8",
+        null,
+        null
+      ],
+      [
+        "g7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "f3",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "g6",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "c8",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "c8",
+        "g8",
+        null,
+        null
+      ],
+      [
+        "g6",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g8",
+        "e8",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "g7",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "f5",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "e7",
+        null,
+        null
+      ],
+      [
+        "g7",
+        "h6",
+        null,
+        null
+      ],
+      [
+        "f5",
+        "f6",
+        null,
+        "black f8"
+      ],
+      [
+        "h6",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "e7",
+        "h7",
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      {
+        "ply": 1,
+        "depth": 1,
+        "main": 362,
+        "q": 4468,
+        "roots": 24
+      },
+      {
+        "ply": 3,
+        "depth": 0,
+        "main": 170,
+        "q": 4020,
+        "roots": 28
+      },
+      {
+        "ply": 5,
+        "depth": 0,
+        "main": 78,
+        "q": 4644,
+        "roots": 39
+      },
+      {
+        "ply": 7,
+        "depth": 0,
+        "main": 175,
+        "q": 5291,
+        "roots": 27
+      },
+      {
+        "ply": 9,
+        "depth": 1,
+        "main": 824,
+        "q": 4793,
+        "roots": 27
+      },
+      {
+        "ply": 11,
+        "depth": 1,
+        "main": 521,
+        "q": 4587,
+        "roots": 34
+      },
+      {
+        "ply": 13,
+        "depth": 1,
+        "main": 347,
+        "q": 6202,
+        "roots": 28
+      },
+      {
+        "ply": 15,
+        "depth": 0,
+        "main": 354,
+        "q": 5769,
+        "roots": 24
+      },
+      {
+        "ply": 17,
+        "depth": 1,
+        "main": 346,
+        "q": 5547,
+        "roots": 24
+      },
+      {
+        "ply": 19,
+        "depth": 0,
+        "main": 365,
+        "q": 5426,
+        "roots": 24
+      },
+      {
+        "ply": 21,
+        "depth": 1,
+        "main": 369,
+        "q": 7353,
+        "roots": 23
+      },
+      {
+        "ply": 23,
+        "depth": 1,
+        "main": 576,
+        "q": 5755,
+        "roots": 29
+      },
+      {
+        "ply": 25,
+        "depth": 1,
+        "main": 537,
+        "q": 6649,
+        "roots": 26
+      },
+      {
+        "ply": 27,
+        "depth": 2,
+        "main": 367,
+        "q": 7971,
+        "roots": 2
+      },
+      {
+        "ply": 29,
+        "depth": 1,
+        "main": 1458,
+        "q": 8219,
+        "roots": 28
+      },
+      {
+        "ply": 31,
+        "depth": 2,
+        "main": 1541,
+        "q": 8410,
+        "roots": 25
+      },
+      {
+        "ply": 33,
+        "depth": 2,
+        "main": 2779,
+        "q": 10332,
+        "roots": 22
+      },
+      {
+        "ply": 35,
+        "depth": 2,
+        "main": 1790,
+        "q": 9445,
+        "roots": 24
+      },
+      {
+        "ply": 37,
+        "depth": 3,
+        "main": 3687,
+        "q": 13099,
+        "roots": 20
+      },
+      {
+        "ply": 39,
+        "depth": 2,
+        "main": 2200,
+        "q": 11734,
+        "roots": 21
+      },
+      {
+        "ply": 41,
+        "depth": 3,
+        "main": 3965,
+        "q": 14575,
+        "roots": 11
+      },
+      {
+        "ply": 43,
+        "depth": 3,
+        "main": 4317,
+        "q": 21914,
+        "roots": 15
+      },
+      {
+        "ply": 45,
+        "depth": 3,
+        "main": 3651,
+        "q": 24887,
+        "roots": 19
+      },
+      {
+        "ply": 47,
+        "depth": 2,
+        "main": 2096,
+        "q": 16801,
+        "roots": 18
+      },
+      {
+        "ply": 49,
+        "depth": 3,
+        "main": 4711,
+        "q": 24898,
+        "roots": 20
+      },
+      {
+        "ply": 51,
+        "depth": 2,
+        "main": 2700,
+        "q": 17694,
+        "roots": 24
+      },
+      {
+        "ply": 53,
+        "depth": 2,
+        "main": 2227,
+        "q": 21487,
+        "roots": 24
+      },
+      {
+        "ply": 55,
+        "depth": 3,
+        "main": 3947,
+        "q": 30966,
+        "roots": 21
+      },
+      {
+        "ply": 57,
+        "depth": 2,
+        "main": 4077,
+        "q": 23801,
+        "roots": 21
+      },
+      {
+        "ply": 59,
+        "depth": 4,
+        "main": 4049,
+        "q": 30325,
+        "roots": 4
+      },
+      {
+        "ply": 61,
+        "depth": 3,
+        "main": 4399,
+        "q": 26256,
+        "roots": 21
+      },
+      {
+        "ply": 63,
+        "depth": 3,
+        "main": 4535,
+        "q": 23258,
+        "roots": 23
+      },
+      {
+        "ply": 65,
+        "depth": 3,
+        "main": 4579,
+        "q": 25143,
+        "roots": 23
+      },
+      {
+        "ply": 67,
+        "depth": 4,
+        "main": 3496,
+        "q": 24066,
+        "roots": 18
+      },
+      {
+        "ply": 69,
+        "depth": 4,
+        "main": 4031,
+        "q": 26667,
+        "roots": 17
+      },
+      {
+        "ply": 71,
+        "depth": 4,
+        "main": 3484,
+        "q": 24817,
+        "roots": 14
+      },
+      {
+        "ply": 73,
+        "depth": 3,
+        "main": 3496,
+        "q": 24716,
+        "roots": 20
+      },
+      {
+        "ply": 75,
+        "depth": 3,
+        "main": 2424,
+        "q": 22242,
+        "roots": 18
+      },
+      {
+        "ply": 77,
+        "depth": 4,
+        "main": 9379,
+        "q": 26946,
+        "roots": 19
+      },
+      {
+        "ply": 79,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 20
+      }
+    ],
+    "details": {},
+    "explanations": [
+      "- Ply 1, e2 → e3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 3, d1 → h5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 5, h5 → h3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 7, g2 → h3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 9, b2 → e5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 11, e5 → f6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.3 pawns.",
+      "- Ply 13, g1 → g6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 5.0 pawns.",
+      "- Ply 15, c2 → c4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 17, f2 → f4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 19, c4 → d5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 21, a1 → f6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.3 pawns.",
+      "- Ply 23, b1 → c3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 25, c3 → a2. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.3 pawns.",
+      "- Ply 27, h2 → h1. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.3 pawns.",
+      "- Ply 29, f6 → e5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 31, e5 → h8. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 33, h8 → c3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 35, d2 → b3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.2 pawns.",
+      "- Ply 37, e3 → e4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 39, c3 → a5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 41, e1 → e3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 43, e3 → b3. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 45, b3 → b8. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 47, b8 → b7. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 49, h1 → g2. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 51, f4 → f5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 53, f5 → f6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 55, f1 → f2. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 57, b7 → b8. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Legal in 3/3 sampled positions. Search extended a fork or a line attack. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 59, g2 → f2. Top-ranked search move. Search completed depth 4. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 61, f2 → f3. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 63, b8 → e8. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 65, f3 → g4. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 67, e8 → c8. Top-ranked search move. Search completed depth 4. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 69, c8 → g8. Top-ranked search move. Search completed depth 4. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 71, g8 → e8. Top-ranked search move. Search completed depth 4. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 73, g4 → f5. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 75, e8 → e7. Top-ranked search move. Search completed depth 3. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 77, f5 → f6. Top-ranked search move. Search completed depth 4. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 79, e7 → h7. Top-ranked search move. Forced win proved in 1 plies in the resolved position. Legal in 3/3 sampled positions."
+    ]
+  },
+  {
+    "id": "08-54-03",
+    "observer": "black",
+    "mapping": [
+      [
+        "b",
+        "a8",
+        "rook",
+        "bishop"
+      ],
+      [
+        "b",
+        "b8",
+        "knight",
+        "king"
+      ],
+      [
+        "b",
+        "c8",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "b",
+        "d8",
+        "queen",
+        "knight"
+      ],
+      [
+        "b",
+        "e8",
+        "king",
+        "queen"
+      ],
+      [
+        "b",
+        "f8",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "b",
+        "g8",
+        "knight",
+        "rook"
+      ],
+      [
+        "b",
+        "h8",
+        "rook",
+        "pawn"
+      ],
+      [
+        "b",
+        "a7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "b7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "c7",
+        "pawn",
+        "rook"
+      ],
+      [
+        "b",
+        "d7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "e7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "f7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "g7",
+        "pawn",
+        "knight"
+      ],
+      [
+        "b",
+        "h7",
+        "pawn",
+        "bishop"
+      ],
+      [
+        "w",
+        "a2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "b2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "c2",
+        "pawn",
+        "rook"
+      ],
+      [
+        "w",
+        "d2",
+        "pawn",
+        "knight"
+      ],
+      [
+        "w",
+        "e2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "f2",
+        "pawn",
+        "queen"
+      ],
+      [
+        "w",
+        "g2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "h2",
+        "pawn",
+        "king"
+      ],
+      [
+        "w",
+        "a1",
+        "rook",
+        "bishop"
+      ],
+      [
+        "w",
+        "b1",
+        "knight",
+        "knight"
+      ],
+      [
+        "w",
+        "c1",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "w",
+        "d1",
+        "queen",
+        "pawn"
+      ],
+      [
+        "w",
+        "e1",
+        "king",
+        "pawn"
+      ],
+      [
+        "w",
+        "f1",
+        "bishop",
+        "bishop"
+      ],
+      [
+        "w",
+        "g1",
+        "knight",
+        "pawn"
+      ],
+      [
+        "w",
+        "h1",
+        "rook",
+        "rook"
+      ]
+    ],
+    "moves": [
+      [
+        "a2",
+        "a4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f5",
+        null,
+        null
+      ],
+      [
+        "f2",
+        "f5",
+        null,
+        "black h7"
+      ],
+      [
+        "b7",
+        "b6",
+        null,
+        null
+      ],
+      [
+        "f5",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "d7",
+        "d6",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "g7",
+        "h5",
+        null,
+        "white f2"
+      ],
+      [
+        "g2",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "e4",
+        null,
+        null
+      ],
+      [
+        "d2",
+        "e4",
+        null,
+        "black g7"
+      ],
+      [
+        "a8",
+        "e4",
+        null,
+        "white d2"
+      ],
+      [
+        "c2",
+        "c4",
+        null,
+        null
+      ],
+      [
+        "e4",
+        "c6",
+        null,
+        null
+      ],
+      [
+        "c4",
+        "c6",
+        null,
+        "black a8"
+      ],
+      [
+        "c7",
+        "c6",
+        null,
+        "white c2"
+      ],
+      [
+        "f1",
+        "h3",
+        null,
+        null
+      ],
+      [
+        "c6",
+        "c5",
+        null,
+        null
+      ],
+      [
+        "h3",
+        "c8",
+        null,
+        "black c8"
+      ],
+      [
+        "c5",
+        "g5",
+        null,
+        "white g2"
+      ],
+      [
+        "c8",
+        "h3",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "g1",
+        "g2",
+        null,
+        null
+      ],
+      [
+        "g6",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "g2",
+        "g3",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "a4",
+        null,
+        "white a2"
+      ],
+      [
+        "b1",
+        "a3",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "c5",
+        null,
+        null
+      ],
+      [
+        "b2",
+        "b3",
+        null,
+        null
+      ],
+      [
+        "a4",
+        "a3",
+        null,
+        "white b1"
+      ],
+      [
+        "a1",
+        "b2",
+        null,
+        null
+      ],
+      [
+        "a3",
+        "b3",
+        null,
+        "white b2"
+      ],
+      [
+        "b2",
+        "h8",
+        null,
+        "black h8"
+      ],
+      [
+        "b3",
+        "g3",
+        null,
+        "white g1"
+      ]
+    ],
+    "rows": [
+      {
+        "ply": 2,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 9180,
+        "q": 39659,
+        "mate": 0,
+        "ms": 1609,
+        "roots": 25,
+        "tt": [
+          489,
+          1759
+        ]
+      },
+      {
+        "ply": 4,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 8261,
+        "q": 41330,
+        "mate": 0,
+        "ms": 1423,
+        "roots": 20,
+        "tt": [
+          621,
+          2405
+        ]
+      },
+      {
+        "ply": 6,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 12147,
+        "q": 49404,
+        "mate": 0,
+        "ms": 1599,
+        "roots": 28,
+        "tt": [
+          727,
+          2175
+        ]
+      },
+      {
+        "ply": 8,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 10743,
+        "q": 49090,
+        "mate": 0,
+        "ms": 1604,
+        "roots": 33,
+        "tt": [
+          477,
+          1411
+        ]
+      },
+      {
+        "ply": 10,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 7497,
+        "q": 44638,
+        "mate": 0,
+        "ms": 1597,
+        "roots": 39,
+        "tt": [
+          456,
+          1170
+        ]
+      },
+      {
+        "ply": 12,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 8594,
+        "q": 50043,
+        "mate": 0,
+        "ms": 1598,
+        "roots": 38,
+        "tt": [
+          446,
+          1565
+        ]
+      },
+      {
+        "ply": 14,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 5954,
+        "q": 41836,
+        "mate": 0,
+        "ms": 1420,
+        "roots": 31,
+        "tt": [
+          274,
+          866
+        ]
+      },
+      {
+        "ply": 16,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 6930,
+        "q": 43958,
+        "mate": 0,
+        "ms": 1601,
+        "roots": 39,
+        "tt": [
+          418,
+          1131
+        ]
+      },
+      {
+        "ply": 18,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 7892,
+        "q": 43827,
+        "mate": 0,
+        "ms": 1416,
+        "roots": 22,
+        "tt": [
+          750,
+          1775
+        ]
+      },
+      {
+        "ply": 20,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 12642,
+        "q": 42562,
+        "mate": 0,
+        "ms": 1596,
+        "roots": 25,
+        "tt": [
+          1156,
+          3016
+        ]
+      },
+      {
+        "ply": 22,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 10772,
+        "q": 48548,
+        "mate": 0,
+        "ms": 1596,
+        "roots": 35,
+        "tt": [
+          513,
+          1881
+        ]
+      },
+      {
+        "ply": 24,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 13024,
+        "q": 56266,
+        "mate": 0,
+        "ms": 1599,
+        "roots": 34,
+        "tt": [
+          899,
+          2540
+        ]
+      },
+      {
+        "ply": 26,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 9737,
+        "q": 46083,
+        "mate": 0,
+        "ms": 1600,
+        "roots": 28,
+        "tt": [
+          704,
+          2031
+        ]
+      },
+      {
+        "ply": 28,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 10529,
+        "q": 50806,
+        "mate": 0,
+        "ms": 1606,
+        "roots": 32,
+        "tt": [
+          890,
+          2278
+        ]
+      },
+      {
+        "ply": 30,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 14618,
+        "q": 58910,
+        "mate": 0,
+        "ms": 1595,
+        "roots": 45,
+        "tt": [
+          1275,
+          3324
+        ]
+      },
+      {
+        "ply": 32,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 13098,
+        "q": 57015,
+        "mate": 0,
+        "ms": 1597,
+        "roots": 49,
+        "tt": [
+          1080,
+          3025
+        ]
+      },
+      {
+        "ply": 34,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 12486,
+        "q": 58347,
+        "mate": 0,
+        "ms": 1595,
+        "roots": 42,
+        "tt": [
+          859,
+          2695
+        ]
+      },
+      {
+        "ply": 36,
+        "source": "PARTIAL_SEARCH",
+        "termination": "main search allotment",
+        "depth": 2,
+        "attempted": 3,
+        "main": 11285,
+        "q": 52426,
+        "mate": 0,
+        "ms": 1415,
+        "roots": 51,
+        "tt": [
+          548,
+          1847
+        ]
+      }
+    ],
+    "details": {
+      "2": "world scores [5, 6, -250] · worst screened exchange loss 100 · score spread 256 · belief 12.9 ms, generation 6.6 ms, screening 54.6 ms, mate 0.2 ms, search 1467.6 ms, planning 15.9 ms · startup 39.4 ms, postMessage 0.1 ms, requestTransit 40.4 ms, resultTransit 0.5 ms, apply 0.3 ms, preparation 7.0 ms · interrupted search",
+      "12": "world scores [195, 189, 579] · worst screened exchange loss 100 · score spread 390 · belief 4.6 ms, generation 2.5 ms, screening 16.2 ms, mate 0.1 ms, search 1557.0 ms, planning 12.8 ms · postMessage 0.2 ms, requestTransit 1.7 ms, resultTransit 0.4 ms, apply 0.0 ms, preparation 2.4 ms · interrupted search",
+      "16": "world scores [139, 191, 712] · worst screened exchange loss 0 · score spread 573 · belief 10.5 ms, generation 3.8 ms, screening 19.2 ms, mate 0.0 ms, search 1546.3 ms, planning 15.1 ms · postMessage 0.3 ms, requestTransit 0.9 ms, resultTransit 0.5 ms, apply 0.1 ms, preparation 3.9 ms · interrupted search",
+      "24": "world scores [448, 327, 332] · worst screened exchange loss 100 · score spread 121 · belief 6.7 ms, generation 2.1 ms, screening 15.6 ms, mate 0.0 ms, search 1558.5 ms, planning 13.3 ms · postMessage 0.1 ms, requestTransit 0.2 ms, resultTransit 0.5 ms, apply 0.0 ms, preparation 1.1 ms · interrupted search",
+      "26": "world scores [293, 686, 751] · worst screened exchange loss 100 · score spread 458 · belief 25.3 ms, generation 5.2 ms, screening 41.9 ms, mate 0.3 ms, search 1508.2 ms, planning 14.1 ms · postMessage 0.1 ms, requestTransit 1.2 ms, resultTransit 0.4 ms, apply 0.1 ms, preparation 2.4 ms · interrupted search",
+      "36": "world scores [999999, 1147, 323] · worst screened exchange loss 800 · score spread 999676 · belief 3.6 ms, generation 2.4 ms, screening 18.7 ms, mate 0.1 ms, search 1378.3 ms, planning 9.6 ms · postMessage 0.2 ms, requestTransit 0.4 ms, resultTransit 0.6 ms, apply 0.1 ms, preparation 0.7 ms · interrupted search"
+    },
+    "explanations": [
+      "- Ply 2, h7 → f5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.0 pawns.",
+      "- Ply 4, b7 → b6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.7 pawns.",
+      "- Ply 6, d7 → d6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 8, g7 → h5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 10, h5 → f6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 12, f6 → e4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.0 pawns.",
+      "- Ply 14, a8 → e4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 3.3 pawns.",
+      "- Ply 16, e4 → c6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 18, c7 → c6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.7 pawns.",
+      "- Ply 20, c6 → c5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 22, c5 → g5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 24, g5 → g6. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.0 pawns.",
+      "- Ply 26, g6 → g5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.0 pawns.",
+      "- Ply 28, e8 → a4. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 1.7 pawns.",
+      "- Ply 30, g5 → c5. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 32, a4 → a3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 34, a3 → b3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 0.0 pawns.",
+      "- Ply 36, b3 → g3. Top-ranked search move. Scored a shared continuation across sampled positions with the same observed reply. Rules-checked in 3/3 sampled positions. Worst screened immediate exchange loss estimated at 8.0 pawns."
+    ]
+  },
+  {
+    "id": "09-00-17",
+    "observer": "white",
+    "mapping": [
+      [
+        "b",
+        "a8",
+        "rook",
+        "rook"
+      ],
+      [
+        "b",
+        "b8",
+        "knight",
+        "bishop"
+      ],
+      [
+        "b",
+        "c8",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "b",
+        "d8",
+        "queen",
+        "pawn"
+      ],
+      [
+        "b",
+        "e8",
+        "king",
+        "pawn"
+      ],
+      [
+        "b",
+        "f8",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "b",
+        "g8",
+        "knight",
+        "pawn"
+      ],
+      [
+        "b",
+        "h8",
+        "rook",
+        "king"
+      ],
+      [
+        "b",
+        "a7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "b7",
+        "pawn",
+        "knight"
+      ],
+      [
+        "b",
+        "c7",
+        "pawn",
+        "bishop"
+      ],
+      [
+        "b",
+        "d7",
+        "pawn",
+        "queen"
+      ],
+      [
+        "b",
+        "e7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "b",
+        "f7",
+        "pawn",
+        "knight"
+      ],
+      [
+        "b",
+        "g7",
+        "pawn",
+        "rook"
+      ],
+      [
+        "b",
+        "h7",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "a2",
+        "pawn",
+        "king"
+      ],
+      [
+        "w",
+        "b2",
+        "pawn",
+        "bishop"
+      ],
+      [
+        "w",
+        "c2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "d2",
+        "pawn",
+        "queen"
+      ],
+      [
+        "w",
+        "e2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "f2",
+        "pawn",
+        "bishop"
+      ],
+      [
+        "w",
+        "g2",
+        "pawn",
+        "rook"
+      ],
+      [
+        "w",
+        "h2",
+        "pawn",
+        "pawn"
+      ],
+      [
+        "w",
+        "a1",
+        "rook",
+        "pawn"
+      ],
+      [
+        "w",
+        "b1",
+        "knight",
+        "rook"
+      ],
+      [
+        "w",
+        "c1",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "w",
+        "d1",
+        "queen",
+        "pawn"
+      ],
+      [
+        "w",
+        "e1",
+        "king",
+        "knight"
+      ],
+      [
+        "w",
+        "f1",
+        "bishop",
+        "pawn"
+      ],
+      [
+        "w",
+        "g1",
+        "knight",
+        "pawn"
+      ],
+      [
+        "w",
+        "h1",
+        "rook",
+        "knight"
+      ]
+    ],
+    "moves": [
+      [
+        "b2",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "e5",
+        null,
+        "white b2"
+      ],
+      [
+        "d2",
+        "f4",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "f4",
+        "a4",
+        null,
+        null
+      ],
+      [
+        "d7",
+        "a4",
+        null,
+        "white d2"
+      ],
+      [
+        "a2",
+        "b2",
+        null,
+        null
+      ],
+      [
+        "a4",
+        "c6",
+        null,
+        null
+      ],
+      [
+        "f2",
+        "a7",
+        null,
+        "black a7"
+      ],
+      [
+        "a8",
+        "a7",
+        null,
+        "white f2"
+      ],
+      [
+        "e1",
+        "f3",
+        null,
+        null
+      ],
+      [
+        "c6",
+        "d6",
+        null,
+        null
+      ],
+      [
+        "c2",
+        "c4",
+        null,
+        null
+      ],
+      [
+        "d6",
+        "e6",
+        null,
+        null
+      ],
+      [
+        "b2",
+        "c3",
+        null,
+        null
+      ],
+      [
+        "e6",
+        "b6",
+        null,
+        null
+      ],
+      [
+        "b1",
+        "b6",
+        null,
+        "black d7"
+      ],
+      [
+        "c7",
+        "b6",
+        null,
+        "white b1"
+      ],
+      [
+        "c3",
+        "b2",
+        null,
+        null
+      ],
+      [
+        "b6",
+        "g1",
+        null,
+        "white g1"
+      ],
+      [
+        "g2",
+        "g1",
+        null,
+        "black c7"
+      ],
+      [
+        "g6",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "f3",
+        "h4",
+        null,
+        "black f7"
+      ],
+      [
+        "g7",
+        "g1",
+        null,
+        "white g2"
+      ],
+      [
+        "h1",
+        "g3",
+        null,
+        null
+      ],
+      [
+        "g1",
+        "f1",
+        null,
+        "white f1"
+      ],
+      [
+        "g3",
+        "f1",
+        null,
+        "black g7"
+      ],
+      [
+        "b8",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "b2",
+        "b3",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "a1",
+        null,
+        "white a1"
+      ],
+      [
+        "f1",
+        "e3",
+        null,
+        null
+      ],
+      [
+        "a1",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "e3",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "b2",
+        null,
+        null
+      ],
+      [
+        "c1",
+        "b2",
+        null,
+        "black b8"
+      ],
+      [
+        "a7",
+        "a2",
+        null,
+        null
+      ],
+      [
+        "b3",
+        "a2",
+        null,
+        "black a8"
+      ],
+      [
+        "b7",
+        "a5",
+        null,
+        null
+      ],
+      [
+        "b2",
+        "b3",
+        null,
+        null
+      ],
+      [
+        "a5",
+        "b3",
+        null,
+        "white c1"
+      ],
+      [
+        "a2",
+        "b3",
+        null,
+        "black b7"
+      ],
+      [
+        "e7",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "e5",
+        null,
+        "black e7"
+      ],
+      [
+        "f8",
+        "f7",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "c6",
+        null,
+        null
+      ],
+      [
+        "d8",
+        "d7",
+        null,
+        null
+      ],
+      [
+        "c6",
+        "e5",
+        null,
+        null
+      ],
+      [
+        "c8",
+        "c7",
+        null,
+        null
+      ],
+      [
+        "e2",
+        "e4",
+        null,
+        null
+      ],
+      [
+        "d7",
+        "d6",
+        null,
+        null
+      ],
+      [
+        "e5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "f6",
+        null,
+        "black f8"
+      ],
+      [
+        "h7",
+        "h6",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "e8",
+        null,
+        "black e8"
+      ],
+      [
+        "h8",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "c7",
+        null,
+        "black c8"
+      ],
+      [
+        "g8",
+        "g7",
+        null,
+        null
+      ],
+      [
+        "c7",
+        "e8",
+        null,
+        null
+      ],
+      [
+        "h6",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "e8",
+        "g7",
+        null,
+        "black g8"
+      ],
+      [
+        "h7",
+        "g7",
+        null,
+        "white h1"
+      ],
+      [
+        "h4",
+        "f5",
+        null,
+        null
+      ],
+      [
+        "g7",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "f5",
+        "d6",
+        null,
+        "black d8"
+      ],
+      [
+        "g6",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "d6",
+        "f7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "h6",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "h6",
+        "f7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "f7",
+        "h6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "h6",
+        "g8",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "d1",
+        "d2",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "g8",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "b3",
+        "c2",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "h3",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "c2",
+        "d1",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "d1",
+        "e2",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "e2",
+        "f3",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "d2",
+        "d3",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "d3",
+        "d4",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "d4",
+        "d5",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "g4",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "d5",
+        "d6",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "h7",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "h5",
+        "h4",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "g4",
+        null,
+        null
+      ],
+      [
+        "h4",
+        "g5",
+        null,
+        null
+      ],
+      [
+        "d6",
+        "d7",
+        null,
+        null
+      ],
+      [
+        "g5",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "d7",
+        "d8",
+        "queen",
+        null
+      ],
+      [
+        "h5",
+        "g6",
+        null,
+        null
+      ],
+      [
+        "d8",
+        "f6",
+        null,
+        null
+      ],
+      [
+        "g6",
+        "h5",
+        null,
+        null
+      ],
+      [
+        "f6",
+        "h6",
+        null,
+        null
+      ]
+    ],
+    "rows": [
+      {
+        "ply": 1,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 41
+      },
+      {
+        "ply": 3,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 42
+      },
+      {
+        "ply": 5,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 50
+      },
+      {
+        "ply": 7,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 0
+      },
+      {
+        "ply": 9,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 26
+      },
+      {
+        "ply": 11,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 22
+      },
+      {
+        "ply": 13,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 25
+      },
+      {
+        "ply": 15,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 25
+      },
+      {
+        "ply": 17,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 30
+      },
+      {
+        "ply": 19,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 29
+      },
+      {
+        "ply": 21,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 30
+      },
+      {
+        "ply": 23,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 28
+      },
+      {
+        "ply": 25,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 19
+      },
+      {
+        "ply": 27,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 22
+      },
+      {
+        "ply": 29,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 3
+      },
+      {
+        "ply": 31,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 15
+      },
+      {
+        "ply": 33,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 16
+      },
+      {
+        "ply": 35,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 19
+      },
+      {
+        "ply": 37,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 39,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 41,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 43,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 21
+      },
+      {
+        "ply": 45,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 23
+      },
+      {
+        "ply": 47,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 24
+      },
+      {
+        "ply": 49,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 23
+      },
+      {
+        "ply": 51,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 21
+      },
+      {
+        "ply": 53,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 20
+      },
+      {
+        "ply": 55,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 22
+      },
+      {
+        "ply": 57,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 19
+      },
+      {
+        "ply": 59,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 21
+      },
+      {
+        "ply": 61,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 19
+      },
+      {
+        "ply": 63,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 15
+      },
+      {
+        "ply": 65,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 20
+      },
+      {
+        "ply": 67,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 69,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 17
+      },
+      {
+        "ply": 71,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 16
+      },
+      {
+        "ply": 73,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 75,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 16
+      },
+      {
+        "ply": 77,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 79,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 81,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 83,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 85,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 18
+      },
+      {
+        "ply": 87,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 89,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 13
+      },
+      {
+        "ply": 91,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 17
+      },
+      {
+        "ply": 93,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 95,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 10
+      },
+      {
+        "ply": 97,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 99,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 17
+      },
+      {
+        "ply": 101,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 12
+      },
+      {
+        "ply": 103,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 17
+      },
+      {
+        "ply": 105,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 107,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 10
+      },
+      {
+        "ply": 109,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 111,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 10
+      },
+      {
+        "ply": 113,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 11
+      },
+      {
+        "ply": 115,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 117,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 12
+      },
+      {
+        "ply": 119,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 12
+      },
+      {
+        "ply": 121,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 13
+      },
+      {
+        "ply": 123,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 13
+      },
+      {
+        "ply": 125,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 13
+      },
+      {
+        "ply": 127,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 13
+      },
+      {
+        "ply": 129,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 131,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 10
+      },
+      {
+        "ply": 133,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 135,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 11
+      },
+      {
+        "ply": 137,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 14
+      },
+      {
+        "ply": 139,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 12
+      },
+      {
+        "ply": 141,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 16
+      },
+      {
+        "ply": 143,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 33
+      },
+      {
+        "ply": 145,
+        "depth": 0,
+        "main": 0,
+        "q": 0,
+        "roots": 33
+      }
+    ],
+    "details": {},
+    "explanations": [
+      "- Ply 1, b2 → e5. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 3, d2 → f4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 5, f4 → a4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 9.0 pawns.",
+      "- Ply 7, a2 → b2. Rules-engine fallback after the search candidates were unavailable or illegal.",
+      "- Ply 9, f2 → a7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.3 pawns.",
+      "- Ply 11, e1 → f3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 13, c2 → c4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 15, b2 → c3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 17, b1 → b6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 5.0 pawns.",
+      "- Ply 19, c3 → b2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 21, g2 → g1. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 23, f3 → h4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.2 pawns.",
+      "- Ply 25, h1 → g3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 3.2 pawns.",
+      "- Ply 27, g3 → f1. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 29, b2 → b3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 1.0 pawns.",
+      "- Ply 31, f1 → e3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 33, e3 → g4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 35, c1 → b2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 37, b3 → a2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 39, b2 → b3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 41, a2 → b3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 43, g4 → e5. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 45, e5 → c6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 47, c6 → e5. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 49, e2 → e4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 51, e5 → g4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 53, g4 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 55, f6 → e8. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 57, e8 → c7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 59, c7 → e8. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 61, e8 → g7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 63, h4 → f5. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 65, f5 → d6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 67, d6 → f7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 69, f7 → h6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 71, h6 → f7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 73, f7 → h6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 75, h6 → g8. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 77, d1 → d2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 79, g8 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 81, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 83, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 85, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 87, b3 → c2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 89, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 91, c2 → d1. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 93, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 95, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 97, d1 → e2. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 99, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 101, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 103, e2 → f3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 105, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 107, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 109, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 111, d2 → d3. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 113, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 115, f6 → g4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 117, d3 → d4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 119, d4 → d5. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 121, g4 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 123, f6 → g4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 125, g4 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 127, d5 → d6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 129, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 131, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 133, f6 → h7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 135, h7 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 137, f6 → g4. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 139, d6 → d7. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 141, d7 → d8 (queen). Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 143, d8 → f6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns.",
+      "- Ply 145, f6 → h6. Top-ranked search move. Ranked by the immediate safety pass. Legal in 3/3 sampled positions. Worst immediate net exchange loss estimated at 0.0 pawns."
+    ]
+  }
+]

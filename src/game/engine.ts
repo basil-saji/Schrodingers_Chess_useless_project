@@ -1183,6 +1183,14 @@ export type AiSearchReport = {
   softOverrunMs?:number; hardFailure?:boolean; graceUsedMs?:number; graceCompletedLayer?:boolean; graceChangedMove?:boolean;
   transport?:{startup?:number; postMessage:number; requestTransit?:number; resultTransit?:number; apply:number; preparation:number};
   workerClocks?:{ready?:number; received:number; finished:number};
+  diagnostics?:AiDecisionDiagnostics;
+};
+export type AiDecisionDiagnostics = {
+  configuredBudgetMs?:number; effectiveBudgetMs?:number; graceAllowanceMs?:number;
+  watchdogMs?:number; workerBuild?:{commit:string;engine:string;worker:string};
+  ambiguousPieces?:number; eligibleRoots?:number;
+  excludedRoots?:{incomplete:number;legalityCoverage:number;mateRisk:number};
+  layers?:Array<{depth:number;allocated:number;completed:number}>;
 };
 export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean };
 
@@ -1322,6 +1330,17 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
   const searchedWorlds=new Set<number>();
   const asReport=({move,perWorld,average,worldEvidence,evidence}:typeof first):AiCandidate=>({move,perWorld,average,worldEvidence,evidence});
   const excluded=ordered.filter(candidate=>!isSearchable(candidate)).map(asReport);
+  const diagnostics:AiDecisionDiagnostics|undefined=options.diagnostics?{
+    effectiveBudgetMs:budget,graceAllowanceMs:grace,eligibleRoots:searchable.length,
+    ambiguousPieces:publicState.pieces.filter(piece=>piece.side!==aiSide&&piece.power===undefined&&
+      (!Array.isArray(beliefs[piece.id])||(beliefs[piece.id] as Power[]).length!==1)).length,
+    excludedRoots:{incomplete:0,legalityCoverage:0,mateRisk:0},layers:[],
+  }:undefined;
+  if(diagnostics&&first) for(const candidate of ordered) {
+    if(isSearchable(candidate)) continue;
+    const reason=candidate.complete!==first.complete?'incomplete':candidate.immediateMates!==first.immediateMates?'mateRisk':'legalityCoverage';
+    diagnostics.excludedRoots![reason]++;
+  }
   let finalCandidateScores=[...searchable.map(asReport),...excluded];
   const planning=options.planning!==false&&distinct.size>1&&searchable.length>1;
   const screenAgreement=searchable[0]?.perWorld.length?Math.max(...searchable[0].perWorld)-Math.min(...searchable[0].perWorld):0;
@@ -1403,6 +1422,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
       depthScores.push({move,perWorld,average,worldEvidence,evidence:{...evidence,searchedDepth:depth,
         tacticalExtensions:extended.filter(Boolean).length},priority:rankScore,tacticalPriority:priority});
     }
+    diagnostics?.layers?.push({depth,allocated:shortlisted.length,completed:depthScores.length});
     if(context.timedOut){timedOut=true;interrupted.add('search');break;}
     if(!depthScores.length) break;
     for(const candidate of depthScores) exploredAt.set(moveKey(candidate.move),depth);
@@ -1464,7 +1484,7 @@ export async function chooseAiMoveReport(publicState:PublicState,beliefs:BeliefS
     screenedCandidates:ordered.filter(candidate=>candidate.evidence.screenedWorlds).length,deeplySearchedWorlds:searchedWorlds.size,
     distinctWorlds:distinct.size,matePlies:selected?.evidence?.forcedMatePlies,
     proofScope:selected?.evidence?.forcedMatePlies?'resolved powers and public draw history':undefined,
-    interruptedStages:[...interrupted],softOverrunMs:deadlineEnabled?Math.max(0,end-deadline):0,
+    diagnostics,interruptedStages:[...interrupted],softOverrunMs:deadlineEnabled?Math.max(0,end-deadline):0,
     hardFailure:false,graceUsedMs,graceCompletedLayer,graceChangedMove,
     stages:options.diagnostics?{belief:afterBelief-startTime,generation:afterGeneration-afterBelief,screening:afterScreening-afterGeneration,
       mate:afterMate-afterScreening,search:afterSearch-afterMate,planning:end-afterSearch}:undefined};

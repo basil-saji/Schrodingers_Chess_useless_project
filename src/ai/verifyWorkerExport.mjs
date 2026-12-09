@@ -1,0 +1,123 @@
+// Run with Node 22+. Use CHROME_PATH for a non-default Chrome/Chromium installation.
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+
+const [url='http://127.0.0.1:5173/',mode='normal']=process.argv.slice(2);
+if(!['normal','legacy-watchdog','watchdog','restart'].includes(mode)) throw Error('Invalid smoke mode');
+const chromePath=process.env.CHROME_PATH??(process.platform==='win32'
+  ?'C:/Program Files/Google/Chrome/Application/chrome.exe':'chromium');
+const profile=mkdtempSync(join(tmpdir(),'schrodinger-worker-smoke-'));
+const flags=['--headless=new','--disable-gpu','--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'];
+if(process.env.CHROME_NO_SANDBOX==='1') flags.unshift('--no-sandbox');
+const browser=spawn(chromePath,flags,{windowsHide:true,stdio:'ignore'});
+const childError=new Promise((_,reject)=>browser.once('error',reject));
+let socket;
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(fn,label) {
+  for(let attempt=0;attempt<100;attempt++) {
+    const result=await fn();
+    if(result) return result;
+    await wait(100);
+  }
+  throw Error('Timed out waiting for '+label);
+}
+async function run() {
+  const portFile=join(profile,'DevToolsActivePort');
+  await until(()=>existsSync(portFile),'Chrome port');
+  const port=readFileSync(portFile,'utf8').split(/\r?\n/)[0];
+  const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+  const page=pages.find(target=>target.type==='page');
+  socket=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+  let id=0;
+  const pending=new Map();
+  const errors=[];
+  socket.onmessage=({data})=>{
+    const message=JSON.parse(data);
+    if(message.method==='Runtime.exceptionThrown') {
+      errors.push(message.params.exceptionDetails.exception?.description??message.params.exceptionDetails.text);
+    }
+    if(message.id) {
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+    }
+  };
+  const rpc=async(method,params={})=>{
+    const serial=++id;
+    const response=await new Promise(resolve=>{pending.set(serial,resolve);socket.send(JSON.stringify({id:serial,method,params}));});
+    if(response.error) throw Error(response.error.message);
+    return response.result;
+  };
+  const evaluate=async expression=>(await rpc('Runtime.evaluate',{expression,returnByValue:true})).result.value;
+  const click=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
+  await rpc('Page.enable');
+  await rpc('Runtime.enable');
+  await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`
+    Math.random=()=>0.9;
+    const base=URL.createObjectURL;
+    URL.createObjectURL=(blob)=>{
+      if(blob.type.includes('markdown'))blob.text().then(text=>window.smokeExport=text);
+      return base(blob);
+    };
+    const click=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){if(!this.download)click.call(this);};
+    if(${JSON.stringify(mode)}!=='normal'){
+      const Native=window.Worker;
+      let count=0;
+      class Stalled extends EventTarget {postMessage(){} terminate(){window.workerTerminated=true;}}
+      window.Worker=function(...args){
+        return ${JSON.stringify(mode)}==='restart'&&count++>0?new Native(...args):new Stalled();
+      };
+    }
+  `});
+  const landing=async()=>{
+    try {await until(()=>evaluate('!!document.querySelector(".match-home-primary")'),'main menu');}
+    catch(error) {throw Error(error.message+' at '+await evaluate('location.href')+' '+errors.join(' | '));}
+  };
+  await rpc('Page.navigate',{url});
+  await landing();
+  await click('.match-home-primary');
+  if(mode==='restart') {
+    await until(()=>evaluate('!!document.querySelector(".match-forfeit")'),'initial match');
+    await click('.match-forfeit');
+    await until(()=>evaluate('!!document.querySelector(".result-panel")'),'cancelled match');
+    await click('.result-panel .game-button-primary');
+  }
+  async function verify() {
+    const history=await until(()=>evaluate('document.querySelector(".match-history-header")?.textContent.includes("1 half-move") && document.querySelector(".match-history").textContent'),'AI opening');
+    await click('.match-forfeit');
+    await until(()=>evaluate('!!document.querySelector(".result-panel")'),'result panel');
+    await evaluate('window.smokeExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.includes("EXPORT GAME")).click()');
+    const text=await until(()=>evaluate('window.smokeExport'),'Markdown export');
+    const telemetry=text.split('\n').find(line=>mode==='legacy-watchdog'?line.startsWith('1 | 0 | 0 | 0 |'):line.startsWith('1 | ')&&line.includes('SEARCH')||
+      line.startsWith('1 | WORKER_FALLBACK')||line.startsWith('1 | TACTICAL_SHORTCUT')||line.startsWith('1 | PROVEN_MATE')||line.startsWith('1 | FORCED_LEGAL_MOVE'));
+    const reason=text.split('\n').find(line=>line.startsWith('- Ply 1,'));
+    if(!telemetry||!reason) throw Error('Missing decision telemetry or explanation');
+    const coordinates=/([a-h][1-8]) → ([a-h][1-8])/i.exec(reason);
+    if(!coordinates||!history.includes(coordinates[1])||!history.includes(coordinates[2])) throw Error('Export move differed from the board');
+    const details=text.split('\n').filter(line=>line.startsWith('- Client build')||line.startsWith('- Expected worker')||line.includes('worker build'));
+    if(mode==='legacy-watchdog'&&!reason.includes('immediate safety pass')) throw Error('Legacy watchdog did not use the safety pass');
+    if(mode==='watchdog'&&!telemetry.includes('WORKER_FALLBACK')) throw Error('Expected labeled watchdog fallback');
+    if(mode==='normal'||mode==='restart') {
+      if(telemetry.includes('FALLBACK')||!details.some(line=>/worker build [a-f0-9]{40}\/[a-f0-9]{16}/.test(line)))
+        throw Error('Missing successful worker identity');
+      if(!details.some(line=>line.includes('budget configured/effective/grace/watchdog 1800/')))
+        throw Error('Missing effective budget');
+    }
+    return {history,telemetry,reason,details};
+  }
+  const results=[await verify()];
+  if(mode==='normal') {
+    await click('.result-panel .game-button-primary');
+    results.push(await verify());
+    await rpc('Page.navigate',{url});
+    await landing();
+    await click('.match-home-primary');
+    results.push(await verify());
+  }
+  console.log(JSON.stringify({mode,url,results}));
+}
+try {await Promise.race([run(),childError]);}
+finally {socket?.close();browser.kill();}
