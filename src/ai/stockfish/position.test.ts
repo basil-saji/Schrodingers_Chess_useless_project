@@ -66,6 +66,11 @@ describe('Stockfish referee adapter',()=>{
     expect(play(capture,'h2h8').reason).toBe('King captured');
     expect(analyze(capture).legal.has('h2h8')).toBe(true);
   });
+
+  it('classifies a hypothetical captured royal as terminal for a game in progress',()=>{
+    const capturedRoyal=fixture([piece('white','king','a1'),piece('black','rook','h8')]);
+    expect(adaptWorld(capturedRoyal)).toEqual({reason:'A hypothetical royal was already captured',terminal:true});
+  });
 });
 
 it('keeps mate and centipawn UCI scores separate and rejects bounds',()=>{

@@ -1,5 +1,5 @@
 import {applyMove, chooseAiMoveReport, emergencyAiIntents, sampledWorlds, type AiSearchOptions, type AiSearchReport,
-  type BeliefState, type GameState, type PublicState} from '../../game/engine';
+  type BeliefState, type GameState, type Power, type PublicState} from '../../game/engine';
 import {inspectMemory} from '../beliefMemory';
 import {adaptWorld, fromUci, toUci, type ResolvedPosition} from './position';
 import {stockfishVersion, type createUciEngine, type UciLine} from './uci';
@@ -12,6 +12,7 @@ export type StockfishRun={
   fallbackCategory?:'incompatible'|'initialization'|'sampling'|'coverage'|'budget'|'engine'|'invalid-result';
   sampled:number; distinct:number; compatible:number; startupMs?:number; wallMs:number;
   terminalWorlds?:number;
+  capturedRoyalExclusions?:number;
   discovery:number; crossWorld:number; rootChecks:number;
   selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
 };
@@ -56,13 +57,22 @@ export function stockfishBackend(engine:ReturnType<typeof createUciEngine>):Deci
     try {
       options.progress?.('belief');
       const work={inferenceMs:0,samplingMs:0};
+      const live=new Set(view.pieces.map(piece=>piece.id));
+      const conditioning:BeliefState={...beliefs};
+      for(const id of Object.keys(beliefs.memory?.pieces??{})) {
+        const powers=beliefs[id];
+        if(live.has(id)||!Array.isArray(powers)||!powers.includes('king')) continue;
+        // A captured royal would already have ended the public game.
+        conditioning[id]=(powers as Power[]).filter(power=>power!=='king');
+        run.capturedRoyalExclusions=(run.capturedRoyalExclusions??0)+1;
+      }
       const resolved=view.pieces.filter(piece=>piece.side!==beliefs.observer)
         .every(piece=>Array.isArray(beliefs[piece.id])&&(beliefs[piece.id] as unknown[]).length===1);
       const worlds:GameState[]=[];
       const trials=new Map<string,Trial>(), incompatible=new Set<string>();
       const target=resolved?1:3;
       for(let batch=0;batch<3&&worlds.length<target&&performance.now()<finishAt;batch++) {
-        const samples=sampledWorlds(view,beliefs,target-worlds.length,samplingRandom,finishAt,options.posterior,false,work);
+        const samples=sampledWorlds(view,conditioning,target-worlds.length,samplingRandom,finishAt,options.posterior,false,work);
         if(!samples.length) break;
         run.sampled+=samples.length;
         for(const state of samples) {

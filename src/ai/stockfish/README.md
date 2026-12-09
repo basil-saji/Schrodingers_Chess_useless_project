@@ -14,11 +14,11 @@ The patch modifies the C++ engine derived from [Stockfish 19](https://github.com
 
 ## Browser search
 
-Public observations and observer-specific beliefs supply up to three representative worlds. The adapter passes only hypothetical resolved assignments to a persistent, single-threaded Stockfish worker. A terminal hypothetical world supplies no continuation for a game in progress. The scheduler can resample it within the same budget and records that event. If a supplied position is playable, the worker checks Stockfish's legal root set against the referee before using scores.
+Public observations and observer-specific beliefs supply up to three representative worlds. The adapter passes only hypothetical resolved assignments to a persistent, single-threaded Stockfish worker. The joint sampler conditions on the public fact that a game in progress has both royals alive. This excludes royal power for captured pieces while retaining their other inventory constraints. The scheduler can resample other terminal hypotheses within the same budget and records that event. For each playable world, the worker checks Stockfish's legal root set against the referee before using scores.
 
 MultiPV discovers promising common moves, then `searchmoves` evaluates them in every distinct world. Duplicate draws keep their empirical mass without repeating UCI work. Mate scores and centipawns use separate scales, with a downside penalty. A candidate needs valid evaluations in every represented world. The referee validates ranked intents against the actual board before any move is applied. Independently searched continuations still approximate play under hidden information, since each search sees all powers in its own hypothetical world.
 
-The existing 1,800 ms includes inference, readiness, discovery, and evaluation. A bounded reserve remains for Legacy if initialization, sampling, parity, coverage, or the UCI deadline prevents a Stockfish decision. The UI and debug export report the engine used, failure category, search coverage, and timings. After the PWA caches the loader and matching WASM, play works offline.
+The existing 1,800 ms includes inference, readiness, discovery, and evaluation. A bounded reserve remains for Legacy if initialization, sampling, parity, coverage, or the UCI deadline prevents a Stockfish decision. The UI and debug export report the engine used, failure category, search coverage, and timings. The persistent worker uses exact cached assets after the PWA has installed them. It starts offline from local blobs and releases both URLs once UCI is ready.
 
 ## Build and reproduce
 
@@ -43,7 +43,7 @@ From `src`, the production browser replay uses the real controller and workers. 
 
 ```bash
 node ai/replayWorkerIncident.mjs working stockfish
-node ai/replayWorkerIncident.mjs working stockfish-random
+SCHRODINGER_BROWSER_PLIES=80 node ai/replayWorkerIncident.mjs working stockfish-random
 SCHRODINGER_GAME_EXPORT=/path/to/game.md node ai/replayWorkerIncident.mjs working stockfish-replay
 ```
 
@@ -57,4 +57,4 @@ The supplied 47-ply game was replayed with the actual Edge workers at all 24 rec
 
 The WASM is 1,848,985 bytes uncompressed (about 1.20 MB gzip) and the loader is 28,230 bytes. A desktop Node cold start with a 16 MiB hash took 436 ms, an idle `isready` round trip took 0.50 ms, and one 300 ms search returned in 306 ms. Peak process RSS including Node was 109 MiB. In the Edge replay, the cold UCI startup took 1,558 ms. Browser worker peak memory and physical mobile performance remain unmeasured.
 
-The production PWA smoke test upgraded from the previous service worker, removed its obsolete WASM cache, and read the new 1,848,985-byte asset offline. Gameplay and export continued offline with observer-scoped worker inputs and belief memory preserved between moves.
+The production PWA smoke test upgraded from the previous service worker, removed its obsolete WASM cache, and read the new 1,848,985-byte asset offline. It performed two genuine Stockfish decisions after the upgrade and exported both. The worker inputs kept opponent powers private, and belief memory persisted between the moves.

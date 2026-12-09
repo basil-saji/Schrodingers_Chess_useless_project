@@ -70,6 +70,7 @@ import {powerBit} from './ai/jointBelief';
 import {adaptWorld,toUci} from './ai/stockfish/position';
 import {createUciEngine} from './ai/stockfish/uci';`:''}
 const loadGame=(fixture,number)=>{
+  if(fixture.seed!==undefined) return createGame(rand(fixture.seed));
   const base=createGame(()=>.25);
   const pieceSquare=square=>'abcdefgh'[square.col]+(8-square.row);
   const pieces=base.pieces.map(piece=>({...piece,power:fixture.powers[pieceSquare(piece.square)]}));
@@ -290,6 +291,16 @@ window.runIncident=async (fixtures,scenario)=>{
     await play({observer:'black'},137,280,true),
   ];
   if(scenario==='stockfish-replay') return [await play(fixtures,1,Infinity,false,'stockfish19')];
+  if(scenario==='stockfish-random-replay') {
+    const results=[];
+    for(const [index,game] of fixtures.entries()) {
+      const decisions=game.decisions.flatMap((row,ply)=>row.requested==='stockfish19'&&
+        (row.category==='incompatible'||ply<4)?[[ply+1]]:[]);
+      if(decisions.length) results.push(await play({seed:game.seed,observer:game.stockfishSide,
+        decisions,moves:game.decisions.map(row=>row.move)},index+1,Infinity,false,'stockfish19'));
+    }
+    return results;
+  }
   const position=/^m([12])p([0-9]+)$/.exec(scenario);
   if(position) {
     const index=Number(position[1])-1;
@@ -375,6 +386,7 @@ try {
   await rpc('Page.navigate',{url});
   await waitFor(()=>evaluate('typeof window.runIncident === "function"'));
   const input=scenario==='stockfish-random'?{variantPlyLimit:Number(process.env.SCHRODINGER_BROWSER_PLIES??12)}:
+    scenario==='stockfish-random-replay'?JSON.parse(readFileSync(process.env.SCHRODINGER_RANDOM_REPORT,'utf8')).games:
     scenario==='stockfish-replay'?loadExport(process.env.SCHRODINGER_GAME_EXPORT):fixtures;
   const games=await evaluate(`window.runIncident(${JSON.stringify(input)},${JSON.stringify(scenario)})`,true);
   const record=JSON.stringify({ref,scenario,throttle,network,errors,games});

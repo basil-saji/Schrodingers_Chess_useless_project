@@ -166,11 +166,17 @@ describe.skipIf(!binary)('Stockfish 19 C++ variant differential tests', () => {
         const unusual = fixture('1p4k1/3p4/8/8/8/8/4P3/P2K3P w - - 0 1 dp=8000000001000');
         await parity(unusual, 3);
         await transition(unusual, 'a1a2');
+        const stranded = fixture('P5k1/8/8/8/8/8/8/3K3p w - - 0 1 dp=0');
+        const shifted = fixture('1P4k1/8/8/8/8/8/8/3K3p w - - 0 1 dp=0');
+        expect([...(await parity(stranded, 2)).keys()].some(move => move.startsWith('a8'))).toBe(false);
+        expect((await stateOf(command(stranded))).key).not.toBe((await stateOf(command(shifted))).key);
         const available = fixture('6k1/8/8/8/8/8/P7/3K4 w - - 0 1 dp=100');
         const spent = fixture('6k1/8/8/8/8/8/P7/3K4 w - - 0 1 dp=0');
         expect((await parity(available)).has('a2a4')).toBe(true);
         expect((await parity(spent)).has('a2a4')).toBe(false);
         expect((await stateOf(command(available))).key).not.toBe((await stateOf(command(spent))).key);
+        const captured = fixture('6k1/8/8/8/8/1b6/P7/3K4 b - - 0 1 dp=100');
+        await transition(captured, 'b3a2');
         const castling = fixture('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 dp=0');
         await parity(castling, 2);
         await transition(castling, 'e1c1');

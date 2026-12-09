@@ -45,13 +45,12 @@ export function resolvedFen(state:GameState) {
 }
 
 function incompatibility(state:GameState):string|undefined {
-  if(state.status!=='playing') return 'The referee has ended this position';
   if(state.pieces.some(({square:{row,col}})=>!Number.isInteger(row)||row<0||row>7||!Number.isInteger(col)||col<0||col>7)||
     new Set(state.pieces.map(piece=>squareName(piece.square))).size!==state.pieces.length) return 'Invalid resolved board occupancy';
   for(const side of ['white','black'] as const) {
     const pieces=state.pieces.filter(piece=>piece.side===side);
     const count=(power:Power)=>pieces.filter(piece=>piece.power===power).length;
-    if(count('king')!==1) return 'Stockfish requires exactly one royal per side';
+    if(count('king')>1) return 'A resolved side has multiple royals';
     if(count('pawn')>8 || (['knight','bishop','rook','queen'] as const).reduce((sum,power)=>
       sum+Math.max(0,count(power)-(power==='queen'?1:2)),0)>8-count('pawn')) return 'Unsupported material inventory';
   }
@@ -62,8 +61,11 @@ type UnavailablePosition = {reason:string; terminal?:true};
 
 /** Keeps the reversible public suffix when the same castling rights can be reconstructed. */
 export function adaptWorld(world:GameState): ResolvedPosition | UnavailablePosition {
+  if(world.status!=='playing') return {reason:'The referee has ended this position',terminal:true};
   const reason=incompatibility(world);
-  if(reason) return {reason,terminal:world.status!=='playing'?true:undefined};
+  if(reason) return {reason};
+  const royals=world.pieces.filter(piece=>piece.power==='king').length;
+  if(royals<2) return {reason:'A hypothetical royal was already captured',terminal:true};
   if((world.halfMoveClock??0)>=100||(world.positionCounts?.[positionHash(world)]??1)>=3||isInsufficientMaterial(world)) {
     return {reason:'The resolved position reaches a referee draw',terminal:true};
   }

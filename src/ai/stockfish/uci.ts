@@ -19,23 +19,44 @@ export function parseInfo(line:string):{index:number;line:UciLine}|undefined {
   }};
 }
 
-function defaultWorker() {
+type Transport={worker:Worker; release?:()=>void};
+
+async function defaultWorker():Promise<Transport> {
+  const loader=new URL(workerAsset,self.location.href).href;
   const wasm=new URL(wasmAsset,self.location.href).href;
-  return new Worker(`${new URL(workerAsset,self.location.href).href}#${encodeURIComponent(wasm)}`);
+  if(typeof caches!=='undefined') {
+    const cached=await Promise.all([caches.match(loader),caches.match(wasm)]).catch(()=>undefined);
+    if(cached?.[0]?.ok&&cached[1]?.ok) {
+      // Chromium can stall the WASM streaming request made inside an offline
+      // nested worker even when both deployment assets are precached.
+      const [script,binary]=await Promise.all([cached[0].blob(),cached[1].blob()]);
+      const scriptUrl=URL.createObjectURL(script);
+      const binaryUrl=URL.createObjectURL(binary);
+      const release=()=>{URL.revokeObjectURL(scriptUrl);URL.revokeObjectURL(binaryUrl);};
+      try {return {worker:new Worker(`${scriptUrl}#${encodeURIComponent(binaryUrl)}`),release};}
+      catch {release();}
+    }
+  }
+  return {worker:new Worker(`${loader}#${encodeURIComponent(wasm)}`)};
 }
 
 /** A command owns the session until its terminal UCI line has been drained. */
-export function createUciEngine(spawn:()=>Worker=defaultWorker) {
+export function createUciEngine(spawn?:()=>Worker) {
   let worker:Worker|undefined;
+  let release:Transport['release'];
   let pending:((error:Error)=>void)|undefined;
   let boot:Promise<void>|undefined;
   let busy=false;
   let initializedMs:number|undefined;
   let startupFailures=0;
+  let generation=0;
 
   function retire() {
+    generation++;
     pending?.(new Error('Stockfish session was retired'));
     worker?.terminate();
+    release?.();
+    release=undefined;
     worker=undefined;
     boot=undefined;
     initializedMs=undefined;
@@ -78,9 +99,17 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
 
   function initialize() {
     if(startupFailures>=2) return Promise.reject(new Error('Stockfish startup disabled after two failures in this game'));
+    const current=generation;
     return boot??=(async()=>{
       const start=performance.now();
-      worker=spawn();
+      const next:Transport=spawn?{worker:spawn()}:await defaultWorker();
+      if(current!==generation) {
+        next.worker.terminate();
+        next.release?.();
+        throw new Error('Stockfish session was retired during startup');
+      }
+      worker=next.worker;
+      release=next.release;
       let version=false;
       await exchange(['uci'],line=>{
         if(/^id name Stockfish 19\b.*\bSchrodinger-v1\b/i.test(line)) version=true;
@@ -88,9 +117,14 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
       },start+12_000);
       if(!version) throw new Error('Stockfish 19 Schrodinger-v1 identity not observed');
       await exchange(['setoption name Hash value 16','isready'],line=>line==='readyok'?true:undefined,start+12_000);
+      release?.();
+      release=undefined;
       initializedMs=performance.now()-start;
       startupFailures=0;
-    })().catch(error=>{startupFailures++;retire();throw error;});
+    })().catch(error=>{
+      if(current===generation) {startupFailures++;retire();}
+      throw error;
+    });
   }
 
   async function ready(deadline:number) {
@@ -127,7 +161,11 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
       return action(()=>{
         const lines=new Map<number,UciLine>();
         const start=performance.now();
-        const compute=Math.max(1,Math.floor(deadline-start-35));
+        // Leave time to drain bestmove on a slower browser. Asyncify and the
+        // worker's event queue can delay the stop acknowledgement after search.
+        const transportReserve=Math.min(75,Math.max(35,(deadline-start)*.3));
+        const stopAt=deadline-transportReserve*.6;
+        const compute=Math.max(1,Math.floor(deadline-start-transportReserve));
         return exchange([
           `setoption name MultiPV value ${multiPv}`,position.command,
           `go movetime ${compute}${roots.length?' searchmoves '+roots.join(' '):''}`,
@@ -135,8 +173,8 @@ export function createUciEngine(spawn:()=>Worker=defaultWorker) {
           const info=parseInfo(line);
           if(info) lines.set(info.index,info.line);
           const result=/^bestmove (\S+)/.exec(line);
-          return result?{best:result[1],lines:[...lines.values()],stopped:performance.now()>=deadline-20}:undefined;
-        },deadline,deadline-20);
+          return result?{best:result[1],lines:[...lines.values()],stopped:performance.now()>=stopAt}:undefined;
+        },deadline,stopAt);
       });
     },
   };
