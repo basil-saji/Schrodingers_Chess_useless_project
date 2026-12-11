@@ -86,6 +86,10 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
           .map(([stage,ms])=>`${stage} ${ms!.toFixed(1)} ms`).join(', '));
         const diagnostic=report.diagnostics;
         if(diagnostic) {
+          if(diagnostic.requestedBackend&&diagnostic.appliedBackend) {
+            extra.push(`requested engine ${diagnostic.requestedBackend}, applied engine ${diagnostic.appliedBackend}`);
+          }
+          if(diagnostic.fairy) extra.push(`backend ${JSON.stringify(diagnostic.fairy)}`);
           const build=diagnostic.workerBuild;
           extra.push(build?`worker build ${build.commit}/${build.worker} (engine ${build.engine})`:'worker build unobserved');
           extra.push(`budget configured/effective/grace/watchdog ${diagnostic.configuredBudgetMs??'—'}/${diagnostic.effectiveBudgetMs?.toFixed(1)??'—'}/${diagnostic.graceAllowanceMs?.toFixed(1)??'—'}/${diagnostic.watchdogMs??'—'} ms`);

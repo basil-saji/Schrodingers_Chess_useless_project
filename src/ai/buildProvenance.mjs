@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const root=new URL('../../',import.meta.url);
 const sourceFiles=['src/game/engine.ts','src/ai/ai.worker.ts','src/ai/buildIdentity.ts','src/ai/beliefMemory.ts','src/ai/jointBelief.ts','src/ai/threatBelief.ts','src/ai/workerProtocol.ts','src/ai/browserWorker.ts'];
+const fairyRoot='src/ai/fairy/';
+sourceFiles.push(...['position.ts','search.ts','uci.ts','vendor/fairy-schrodinger.js','vendor/fairy-schrodinger.wasm']
+  .map(path=>fairyRoot+path));
+const correspondingSource=['vendor/Copying.txt','vendor/SOURCE.md','vendor/fairy-stockfish-wasm-source.tar.gz',
+  'variant/build.sh','variant/schrodinger.patch','variant/schrodinger.ini','variant/preamble.js','variant/worker-post.js'];
 
 export function buildProvenance() {
   const read=path=>readFileSync(new URL(path,root));
@@ -28,6 +33,7 @@ export function buildProvenance() {
       commit,workingTree,engine:hash(engine,...inference),worker:hash(worker,identity,engine,...inference),
     },
     branch:process.env.VERCEL_GIT_COMMIT_REF??null,
+    fairySource:correspondingSource.map(path=>({name:path.split('/').at(-1),bytes:read(fairyRoot+path)})),
     sources:sourceFiles.map(path=>fileURLToPath(new URL(path,root)).replaceAll('\\','/')),
   };
 }

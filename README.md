@@ -3,6 +3,12 @@
 # Schrödinger's Chess 🎯
 Project Link : https://useless-chess.vercel.app/
 
+## Schrödinger's Chess — Fairy-Stockfish
+
+On the independent `single-fair` branch, choose **Fairy-Stockfish (experimental)** for the handcrafted variant engine. The client-side engine searches up to three possible boards from the AI's beliefs and the TypeScript referee validates each move. Legacy remains the default.
+
+The [Fairy-Stockfish engine notes](src/ai/fairy/README.md) cover the variant rules, pinned upstream, WebAssembly rebuild, license, and test results.
+
 ## Basic Details
 ### Team Name: Void
 

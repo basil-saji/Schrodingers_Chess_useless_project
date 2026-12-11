@@ -4,6 +4,7 @@ import {aiBuildIdentity} from './buildIdentity';
 import {AI_WORKER_PROTOCOL, failureDetails, workerClock, type WorkerBuild, type WorkerFailure, type WorkerRequest,
   type WorkerResponse, type WorkerStage} from './workerProtocol';
 import workerAsset from './ai.worker?worker&url';
+import type {BackendName} from './fairy/search';
 
 export const AI_WATCHDOG_MS = AI_SEARCH_TIME_BUDGET_MS + AI_SEARCH_GRACE_MS + AI_WORKER_TRANSPORT_MS;
 
@@ -36,7 +37,7 @@ export function createBrowserAiWorker() {
     startupFailure = undefined;
   }
 
-  function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true, seed?:number) {
+  function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true, seed?:number, backend?:BackendName) {
     return new Promise<AiSearchReport|null>(resolve => {
       if (cancel) { resolve(null); return; }
       const requestId = ++id;
@@ -151,7 +152,7 @@ export function createBrowserAiWorker() {
       active.addEventListener('message',onMessage);
       try {
         const postStarted = performance.now();
-        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed};
+        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend};
         active.postMessage(message);
         postedMs = performance.now() - postStarted;
       } catch (error) {

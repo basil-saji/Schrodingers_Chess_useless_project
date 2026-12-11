@@ -14,6 +14,7 @@ export default defineConfig({
       name: 'schrodinger-deployment-identity',
       apply: 'build',
       generateBundle() {
+        for (const asset of build.fairySource) this.emitFile({type:'asset',fileName:'fairy-source/'+asset.name,source:asset.bytes});
         this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify({
           ...build.identity, branch: build.branch,
         })});
@@ -32,6 +33,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {globPatterns:['**/*.{js,css,html,ico,png,svg,webmanifest,wasm}'],globIgnores:['fairy-source/**']},
       manifest: {
         name: "Schrödinger's Chess",
         short_name: 'Schrodinger Chess',

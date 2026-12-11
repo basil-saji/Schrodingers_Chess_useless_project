@@ -1,0 +1,4 @@
+*.wasm -text
+*.tar.gz -text
+fairy-*.js -text
+Copying.txt -text whitespace=cr-at-eol

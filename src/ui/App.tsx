@@ -8,6 +8,7 @@ import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
 import { BeliefInspector } from './BeliefInspector';
 import { AI_WATCHDOG_MS, createBrowserAiWorker } from '../ai/browserWorker';
+import type {BackendName} from '../ai/fairy/search';
 
 const files = 'abcdefgh';
 const previewPosition: Record<number, [Power, Side]> = {
@@ -37,6 +38,7 @@ export function App() {
   const [promotionMove,setPromotionMove] = useState<Move|null>(null);
   const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply:number; explanation?:SearchExplanation }>>([]);
   const [aiWorker] = useState(createBrowserAiWorker);
+  const [backend,setBackend] = useState<BackendName>('legacy');
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
 
@@ -104,7 +106,7 @@ export function App() {
     const epoch=epochRef.current;
     const publicState=toPublicState(current,aiSide);
     const preparationMs=performance.now()-started;
-    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED);
+    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED,undefined,backend);
     if (epoch!==epochRef.current || !analysis) return;
     const applyStarted=performance.now();
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move),currentBeliefs);
@@ -119,7 +121,11 @@ export function App() {
         ?'BUDGET_FALLBACK':analysis.source==='PROVEN_MATE'&&!sameProof?'TACTICAL_SHORTCUT':analysis.source;
       const elapsedMs=performance.now()-started;
       const transport=analysis.transport&&{...analysis.transport,apply:applyMs,preparation:preparationMs};
-      const diagnostics={...analysis.diagnostics,configuredBudgetMs:AI_SEARCH_TIME_BUDGET_MS,
+      const appliedBackend:BackendName|'tactical-fallback'|'legal-fallback'=accepted.fallback
+        ? (accepted.mechanism==='tactical'?'tactical-fallback':'legal-fallback')
+        : analysis.diagnostics?.fairy?.used??'legacy';
+      const diagnostics={...analysis.diagnostics,requestedBackend:backend,appliedBackend,
+        configuredBudgetMs:AI_SEARCH_TIME_BUDGET_MS,
         watchdogMs:AI_WATCHDOG_MS,
         decisionPath:accepted.fallback ? accepted.mechanism==='tactical' ? 'tactical-fallback' as const : 'legal-fallback' as const
           : analysis.diagnostics?.workerExecution?.checkpoint ? 'degraded-search' as const : 'search' as const};
@@ -182,6 +188,10 @@ export function App() {
               <ChessPiece type="rook" side="white" /><span><strong>MULTIPLAYER</strong><small>Play a friend with a room code</small></span><b aria-hidden="true">›</b>
             </button>
           </div>
+          <label>Singleplayer engine <select value={backend} onChange={event=>setBackend(event.target.value as BackendName)}>
+            <option value="fairy">Fairy-Stockfish (experimental)</option>
+            <option value="legacy">Legacy</option>
+          </select></label>
           <details className="home-rules">
             <summary>How to play</summary>
             <p>Select one of your pieces to see its movement power and legal moves. Watch your opponent’s moves to work out their powers. The piece with king power is the one you must protect.</p>
@@ -198,12 +208,23 @@ export function App() {
         explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
   );
   const snapshot = import.meta.env.DEV ? telemetry.at(-1)?.diagnostics?.belief?.snapshot : undefined;
+  const lastDecision=telemetry.at(-1);
+  const lastSearch=lastDecision?.diagnostics?.fairy;
   return (
     <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
       thinking={thinking} promotion={promotionMove} onSquare={clickSquare}
       onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
       onIllegalMove={() => sound.play('illegal')}
-      developerPanel={snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />} />
+      developerPanel={<>
+        {backend==='fairy' && lastDecision && <p className="match-history" role="status">
+          {lastDecision.diagnostics?.decisionPath==='tactical-fallback'||
+            lastDecision.diagnostics?.decisionPath==='legal-fallback'?'Referee · emergency move':
+            lastDecision.hardFailure?'AI worker interrupted · emergency move':
+            lastSearch?.used==='fairy'?'Fairy-Stockfish':
+            lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}
+        </p>}
+        {snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />}
+      </>} />
   );
 }
 

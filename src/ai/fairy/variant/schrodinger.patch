@@ -1,0 +1,505 @@
+--- a/src/variant.h
++++ b/src/variant.h
+@@ -68,6 +68,7 @@
+   PieceSet mutuallyImmuneTypes = NO_PIECE_SET;
+   PieceSet petrifyOnCaptureTypes = NO_PIECE_SET;
+   bool petrifyBlastPieces = false;
++  bool schrodinger = false;
+   bool doubleStep = true;
+   Bitboard doubleStepRegion[COLOR_NB] = {Rank2BB, Rank7BB};
+   Bitboard tripleStepRegion[COLOR_NB] = {};
+--- a/src/variant.cpp
++++ b/src/variant.cpp
+@@ -2207,6 +2207,7 @@
+                 std::cerr << "Variant '" << variant << "' rejected: " << error << std::endl;
+             if (v->maxFile <= FILE_MAX && v->maxRank <= RANK_MAX && parser.get_errors().empty())
+             {
++                v->schrodinger = variant == "schrodinger";
+                 add(variant, v);
+                 // In order to allow inheritance, we need to temporarily add configured variants
+                 // even when only checking them, but we remove them later after parsing is finished.
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -17,6 +17,8 @@
+ */
+ 
+ #include <iostream>
++#include <sstream>
++#include "schrodinger_config.h"
+ 
+ #include "bitboard.h"
+ #include "endgame.h"
+@@ -41,8 +43,12 @@
+ 
+   pieceMap.init();
+   variants.init();
++  std::istringstream config(SchrodingerConfig);
++  variants.parse_istream<false>(config);
+   CommandLine::init(argc, argv);
+   UCI::init(Options);
++  Options["Use NNUE"].set_default("false");
++  Options["UCI_Variant"].set_default("schrodinger");
+   Tune::init();
+   PSQT::init(variants.find(Options["UCI_Variant"])->second);
+   Bitboards::init();
+--- a/src/misc.cpp
++++ b/src/misc.cpp
+@@ -71,7 +71,7 @@
+ #define MACRO_STRINGIFY(X) MACRO_STRINGIFY_INTERNAL(X)
+ 
+ const string Version =
+-  "["
++  "Schrodinger-classical-v1 ["
+   "commit: "      MACRO_STRINGIFY(EM_COMMIT) ", "
+   "upstream: "    MACRO_STRINGIFY(EM_UPSTREAM) ", "
+   "emscripten: "  MACRO_STRINGIFY(EM_EMSCRIPTEN)
+@@ -84,7 +84,7 @@
+ 
+ /// Version number. If Version is left empty, then compile date in the format
+ /// DD-MM-YY and show in engine_info.
+-const string Version = "";
++const string Version = "Schrodinger-classical-v1";
+ 
+ #endif
+ 
+--- a/src/position.h
++++ b/src/position.h
+@@ -53,6 +53,7 @@
+   int    countingLimit;
+   CheckCount checksRemaining[COLOR_NB];
+   Bitboard epSquares;
++  Bitboard pawnDouble;
+   Square castlingKingSquare[COLOR_NB];
+   Bitboard wallSquares;
+   Bitboard gatesBB[COLOR_NB];
+@@ -144,6 +145,12 @@
+   PieceSet mutually_immune_types() const;
+   EndgameEval endgame_eval() const;
+   Bitboard double_step_region(Color c) const;
++  bool schrodinger() const { return var->schrodinger; }
++  Bitboard double_step_eligible(Color c) const {
++      return double_step_region(c) & (schrodinger() ? st->pawnDouble : ~Bitboard(0));
++  }
++  bool schrodinger_stalemate() const;
++  bool schrodinger_effective_ep(Color c, Square ep) const;
+   Bitboard triple_step_region(Color c) const;
+   bool castling_enabled() const;
+   bool castling_dropped_piece() const;
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <algorithm>
+ #include <cassert>
++#include <charconv>
+ #include <cstddef> // For offsetof()
+ #include <cstring> // For std::memset, std::memcmp
+ #include <iomanip>
+@@ -37,6 +38,7 @@
+ namespace Stockfish {
+ 
+ namespace Zobrist {
++  Key pawnDouble[SQUARE_NB];
+ 
+   Key psq[PIECE_NB][SQUARE_NB];
+   Key enpassant[FILE_NB];
+@@ -113,6 +115,15 @@
+   for (Bitboard b = pos.checkers(); b; )
+       os << UCI::square(pos, pop_lsb(b)) << " ";
+ 
++  if (pos.schrodinger())
++  {
++      Value result;
++      const char* status = !pos.count<KING>(pos.side_to_move()) ? "royal-capture"
++                         : pos.is_game_end(result) && result == VALUE_DRAW ? "draw"
++                         : !MoveList<LEGAL>(pos).size() ? (pos.checkers() ? "checkmate" : "stalemate")
++                         : "playing";
++      os << "\nVariant status: " << status;
++  }
+   os << "\nChased: ";
+   for (Bitboard b = pos.state()->chased; b; )
+       os << UCI::square(pos, pop_lsb(b)) << " ";
+@@ -178,6 +189,8 @@
+ 
+   Zobrist::side = rng.rand<Key>();
+   Zobrist::noPawns = rng.rand<Key>();
++  for (Square s = SQ_A1; s < SQUARE_NB; ++s)
++      Zobrist::pawnDouble[s] = rng.rand<Key>();
+ 
+   for (Color c : {WHITE, BLACK})
+       for (int n = 0; n < CHECKS_NB; ++n)
+@@ -549,6 +562,25 @@
+   chess960 = isChess960 || v->chess960;
+   tsumeMode = Options["TsumeMode"];
+   thisThread = th;
++  if (schrodinger())
++  {
++      const Bitboard home = (pieces(WHITE, PAWN) & Rank2BB) | (pieces(BLACK, PAWN) & Rank7BB);
++      st->pawnDouble = home;
++      std::string field;
++      if (ss >> std::skipws >> field && field.compare(0, 3, "dp=") == 0)
++      {
++          uint64_t mask = 0;
++          auto end = field.data() + field.size();
++          auto parsed = std::from_chars(field.data() + 3, end, mask, 16);
++          st->pawnDouble = parsed.ec == std::errc{} && parsed.ptr == end ? Bitboard(mask) & home : 0;
++      }
++      for (Bitboard eps = st->epSquares; eps;)
++      {
++          Square ep = pop_lsb(eps);
++          if (!schrodinger_effective_ep(sideToMove, ep))
++              st->epSquares ^= ep;
++      }
++  }
+   set_state(st);
+ 
+   assert(pos_is_ok());
+@@ -655,6 +687,12 @@
+           si->nonPawnMaterial[color_of(pc)] += PieceValue[MG][pc];
+   }
+ 
++  for (Bitboard rights = si->pawnDouble; rights;)
++  {
++      Key right = Zobrist::pawnDouble[pop_lsb(rights)];
++      si->key ^= right;
++      si->pawnKey ^= right;
++  }
+   for (Bitboard b = si->epSquares; b; )
+       si->key ^= Zobrist::enpassant[file_of(pop_lsb(b))];
+ 
+@@ -844,6 +882,8 @@
+       ss << st->rule50;
+ 
+   ss << " " << 1 + (gamePly - (sideToMove == BLACK)) / 2;
++  if (schrodinger())
++      ss << " dp=" << std::hex << uint64_t(st->pawnDouble);
+ 
+   return ss.str();
+ }
+@@ -1153,6 +1193,12 @@
+   assert(color_of(moved_piece(m)) == us);
+   assert(!count<KING>(us) || piece_on(square<KING>(us)) == make_piece(us, KING));
+   assert(board_bb() & to);
++
++  if (schrodinger() && (pieces(~us, KING) & to))
++  {
++      const Square king = type_of(moved_piece(m)) == KING ? to : square<KING>(us);
++      return !(attackers_to(king, (pieces() ^ from) | to, ~us) & ~square_bb(to));
++  }
+ 
+   // Illegal checks
+   if ((!checking_permitted() || (sittuyin_promotion() && type_of(m) == PROMOTION) || (!drop_checks() && type_of(m) == DROP)) && gives_check(m))
+@@ -1357,6 +1403,11 @@
+           return !(attackers_to(square<KING>(us), occupied, ~us) & occupied);
+       }
+ 
++      if (schrodinger())
++          return !checkers()
++              && !attackers_to(rto, pieces() ^ from, ~us)
++              && !attackers_to(to, (pieces() ^ from ^ to_sq(m)) | rto | to, ~us);
++
+       for (Square s = to; s != from; s += step)
+           if (attackers_to(s, ~us)
+               || (var->flyingGeneral && (attacks_bb(~us, ROOK, s, pieces() ^ from) & pieces(~us, KING))))
+@@ -1502,7 +1553,7 @@
+       if (   !(pawn_attacks_bb(us, from) & pieces(~us) & to)     // Not a capture
+           && !((from + pawn_push(us) == to) && !(pieces() & to)) // Not a single push
+           && !(   (from + 2 * pawn_push(us) == to)               // Not a double push
+-               && (double_step_region(us) & from)
++               && (double_step_eligible(us) & from)
+                && !(pieces() & (to | (to - pawn_push(us)))))
+           && !(   (from + 3 * pawn_push(us) == to)               // Not a triple push
+                && (triple_step_region(us) & from)
+@@ -1519,7 +1570,8 @@
+   // Evasions generator already takes care to avoid some kind of illegal moves
+   // and legal() relies on this. We therefore have to take care that the same
+   // kind of moves are filtered out here.
+-  if (checkers() && !(checkers() & non_sliding_riders()))
++  if (checkers() && !(checkers() & non_sliding_riders())
++      && !(schrodinger() && (pieces(~us, KING) & to)))
+   {
+       if (type_of(pc) != KING)
+       {
+@@ -1552,6 +1604,9 @@
+ 
+   Square from = from_sq(m);
+   Square to = to_sq(m);
++
++  if (schrodinger() && (pieces(~sideToMove, KING) & to))
++      return false;
+ 
+   // No check possible without king
+   if (!count<KING>(~sideToMove))
+@@ -1718,7 +1773,15 @@
+ 
+   assert(color_of(pc) == us);
+   assert(captured == NO_PIECE || color_of(captured) == (type_of(m) != CASTLING ? them : us));
+-  assert(type_of(captured) != KING);
++  assert(schrodinger() || type_of(captured) != KING);
++  if (schrodinger())
++      for (Bitboard expired = st->pawnDouble & (from | to); expired;)
++      {
++          Square s = pop_lsb(expired);
++          st->pawnDouble ^= s;
++          k ^= Zobrist::pawnDouble[s];
++          st->pawnKey ^= Zobrist::pawnDouble[s];
++      }
+ 
+   if (check_counting() && givesCheck)
+       k ^= Zobrist::checks[us][st->checksRemaining[us]] ^ Zobrist::checks[us][--(st->checksRemaining[us])];
+@@ -2235,10 +2298,21 @@
+   }
+ 
+   // Update the key with the final value
++  if (schrodinger())
++      for (Bitboard eps = st->epSquares; eps;)
++      {
++          Square ep = pop_lsb(eps);
++          if (!schrodinger_effective_ep(them, ep))
++          {
++              st->epSquares ^= ep;
++              k ^= Zobrist::enpassant[file_of(ep)];
++          }
++      }
+   st->key = k;
+-  // Calculate checkers bitboard (if move gives check)
+-  st->checkersBB = givesCheck ? attackers_to(square<KING>(them), us) & pieces(us) : Bitboard(0);
+-  assert(givesCheck == bool(st->checkersBB));
++
++  st->checkersBB = (schrodinger() ? count<KING>(them) != 0 : givesCheck)
++                 ? attackers_to(square<KING>(them), us) & pieces(us) : Bitboard(0);
++  assert(schrodinger() || givesCheck == bool(st->checkersBB));
+ 
+   sideToMove = ~sideToMove;
+ 
+@@ -2300,7 +2374,7 @@
+   assert(type_of(m) == DROP || empty(from) || type_of(m) == CASTLING || is_gating(m)
+          || (type_of(m) == PROMOTION && sittuyin_promotion())
+          || (is_pass(m) && (pass(us) || var->wallOrMove)));
+-  assert(type_of(st->capturedPiece) != KING);
++  assert(schrodinger() || type_of(st->capturedPiece) != KING);
+ 
+   // Reset wall squares
+   byTypeBB[ALL_PIECES] ^= st->wallSquares ^ st->previous->wallSquares;
+@@ -2776,7 +2850,37 @@
+ /// Position::is_optional_game_end() tests whether the position may end the game by
+ /// 50-move rule, by repetition, or a variant rule that allows a player to claim a game result.
+ 
++bool Position::schrodinger_effective_ep(Color c, Square target) const {
++    if (!count<KING>(c)) return false;
++    const Square captured = target - pawn_push(c);
++    if (piece_on(captured) != make_piece(~c, PAWN)) return false;
++    for (Bitboard pawns = pawn_attacks_bb(~c, target) & pieces(c, PAWN); pawns;)
++    {
++        const Bitboard occupied = (pieces() ^ pop_lsb(pawns) ^ captured) | target;
++        if (!(attackers_to(square<KING>(c), occupied, ~c) & ~square_bb(captured)))
++            return true;
++    }
++    return false;
++}
++
++bool Position::schrodinger_stalemate() const {
++    if (checkers() || !count<KING>(sideToMove)) return false;
++    const Bitboard pawns = pieces(sideToMove, PAWN) & ~blockers_for_king(sideToMove);
++    if ((sideToMove == WHITE ? shift<NORTH>(pawns) : shift<SOUTH>(pawns)) & ~pieces())
++        return false;
++    return !MoveList<LEGAL>(*this).size();
++}
++
+ bool Position::is_optional_game_end(Value& result, int ply, int countStarted) const {
++
++  if (schrodinger()
++      && (popcount(pieces()) == 2 || (popcount(pieces()) == 3 && pieces(KNIGHT, BISHOP)))
++      && count<KING>(WHITE) && count<KING>(BLACK)
++      && (!checkers() || MoveList<LEGAL>(*this).size()))
++  {
++      result = VALUE_DRAW;
++      return true;
++  }
+ 
+   // n-move rule
+   if (n_move_rule() && st->rule50 > (2 * n_move_rule() - 1) && (!checkers() || MoveList<LEGAL>(*this).size()))
+@@ -2859,7 +2963,7 @@
+               // Return a draw score if a position repeats once earlier but strictly
+               // after the root, or repeats twice before or at the root.
+               if (   stp->key == st->key
+-                  && ++cnt + 1 >= (ply > i && !moveRepetition && !chaseUs && !chaseThem && !perpetualUs && !perpetualThem ? 2 : n_fold_rule()))
++                  && ++cnt + 1 >= (!schrodinger() && ply > i && !moveRepetition && !chaseUs && !chaseThem && !perpetualUs && !perpetualThem ? 2 : n_fold_rule()))
+               {
+                   result = convert_mate_value(  (perpetualThem || perpetualUs) ? (!perpetualUs ? VALUE_MATE : !perpetualThem ? -VALUE_MATE : VALUE_DRAW)
+                                               : (chaseThem || chaseUs) ? (!chaseUs ? VALUE_MATE : !chaseThem ? -VALUE_MATE : VALUE_DRAW)
+@@ -3455,7 +3559,7 @@
+   if (Fast)
+       return true;
+ 
+-  if (   pieceCount[make_piece(~sideToMove, KING)]
++  if (   !schrodinger() && pieceCount[make_piece(~sideToMove, KING)]
+       && (attackers_to(square<KING>(~sideToMove)) & pieces(sideToMove)))
+       assert(0 && "pos_is_ok: Kings");
+ 
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -146,7 +146,7 @@
+ 
+     const Bitboard promotionZone = pos.promotion_zone(Us);
+     const Bitboard standardPromotionZone = pos.sittuyin_promotion() ? Bitboard(0) : promotionZone;
+-    const Bitboard doubleStepRegion = pos.double_step_region(Us);
++    const Bitboard doubleStepRegion = pos.double_step_eligible(Us);
+     const Bitboard tripleStepRegion = pos.triple_step_region(Us);
+ 
+     const Bitboard pawns      = pos.pieces(Us, PAWN);
+@@ -383,8 +383,9 @@
+     const Square ksq = pos.count<KING>(Us) ? pos.square<KING>(Us) : SQ_NONE;
+     Bitboard target;
+ 
+-    // Skip generating non-king moves when in double check
+-    if (Type != EVASIONS || !more_than_one(pos.checkers() & ~pos.non_sliding_riders()))
++    const Bitboard royal = Type == EVASIONS && pos.schrodinger() ? pos.pieces(~Us, KING) : Bitboard(0);
++    const bool doubleCheck = more_than_one(pos.checkers() & ~pos.non_sliding_riders());
++    if (Type != EVASIONS || !doubleCheck || royal)
+     {
+         target = Type == EVASIONS     ?  between_bb(ksq, lsb(pos.checkers()))
+                : Type == NON_EVASIONS ? ~pos.pieces( Us)
+@@ -402,6 +403,8 @@
+         }
+ 
+         // Remove inaccessible squares (outside board + wall squares)
++        if (Type == EVASIONS && royal)
++            target = doubleCheck ? royal : target | royal;
+         target &= pos.board_bb();
+ 
+         moveList = generate_pawn_moves<Us, Type>(pos, moveList, target);
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -126,6 +126,9 @@
+     StateInfo st;
+     ASSERT_ALIGNED(&st, Eval::NNUE::CacheLineSize);
+ 
++    Value terminal;
++    if (pos.schrodinger() && pos.is_game_end(terminal))
++        return 0;
+     uint64_t cnt, nodes = 0;
+     const bool leaf = (depth == 2);
+ 
+@@ -137,7 +140,8 @@
+         else
+         {
+             pos.do_move(m, st);
+-            cnt = leaf ? MoveList<LEGAL>(pos).size() : perft<false>(pos, depth - 1);
++            cnt = leaf ? (pos.schrodinger() && pos.is_game_end(terminal) ? 0 : MoveList<LEGAL>(pos).size())
++                       : perft<false>(pos, depth - 1);
+             nodes += cnt;
+             pos.undo_move(m);
+         }
+@@ -190,8 +194,11 @@
+ 
+   Eval::NNUE::verify();
+ 
+-  if (rootMoves.empty() || (CurrentProtocol == XBOARD && rootPos.is_optional_game_end()))
++  Value terminal;
++  if (rootMoves.empty() || (rootPos.schrodinger() && rootPos.is_game_end(terminal))
++      || (CurrentProtocol == XBOARD && rootPos.is_optional_game_end()))
+   {
++      rootMoves.clear();
+       rootMoves.emplace_back(MOVE_NONE);
+       Value variantResult;
+       Value result =  rootPos.is_game_end(variantResult) ? variantResult
+@@ -664,7 +671,7 @@
+     if (   !rootNode
+         && pos.rule50_count() >= 3
+         && alpha < VALUE_DRAW
+-        && pos.has_game_cycle(ss->ply))
++        && !pos.schrodinger() && pos.has_game_cycle(ss->ply))
+     {
+         alpha = value_draw(pos.this_thread());
+         if (alpha >= beta)
+@@ -1550,6 +1557,8 @@
+     Value gameResult;
+     if (pos.is_game_end(gameResult, ss->ply))
+         return gameResult;
++    if (pos.schrodinger() && pos.schrodinger_stalemate())
++        return VALUE_DRAW;
+ 
+     // Check for maximum ply reached
+     if (ss->ply >= MAX_PLY)
+--- a/src/thread.h
++++ b/src/thread.h
+@@ -45,7 +45,9 @@
+   std::condition_variable cv;
+   size_t idx;
+   bool exit = false, searching = true; // Set before starting std::thread
++#ifndef SCHRODINGER_SINGLE
+   NativeThread stdThread;
++#endif
+ 
+ public:
+   explicit Thread(size_t);
+--- a/src/thread.cpp
++++ b/src/thread.cpp
+@@ -36,9 +36,12 @@
+ /// Thread constructor launches the thread and waits until it goes to sleep
+ /// in idle_loop(). Note that 'searching' and 'exit' should be already set.
+ 
+-Thread::Thread(size_t n) : idx(n), stdThread(&Thread::idle_loop, this) {
+-
+-  wait_for_search_finished();
++Thread::Thread(size_t n) : idx(n)
++#ifndef SCHRODINGER_SINGLE
++    , stdThread(&Thread::idle_loop, this)
++#endif
++    {
++    wait_for_search_finished();
+ }
+ 
+ 
+@@ -47,11 +50,15 @@
+ 
+ Thread::~Thread() {
+ 
+-  assert(!searching);
+-
+-  exit = true;
+-  start_searching();
+-  stdThread.join();
++#ifndef SCHRODINGER_SINGLE
++    assert(!searching);
++#endif
++
++#ifndef SCHRODINGER_SINGLE
++    exit = true;
++    start_searching();
++    stdThread.join();
++#endif
+ }
+ 
+ 
+@@ -80,9 +87,13 @@
+ 
+ void Thread::start_searching() {
+ 
+-  std::lock_guard<std::mutex> lk(mutex);
+-  searching = true;
+-  cv.notify_one(); // Wake up the thread in idle_loop()
++#ifdef SCHRODINGER_SINGLE
++    search();
++#else
++    std::lock_guard<std::mutex> lk(mutex);
++    searching = true;
++    cv.notify_one();  // Wake up the thread in idle_loop()
++#endif
+ }
+ 
+ 
+@@ -91,8 +102,10 @@
+ 
+ void Thread::wait_for_search_finished() {
+ 
+-  std::unique_lock<std::mutex> lk(mutex);
+-  cv.wait(lk, [&]{ return !searching; });
++#ifndef SCHRODINGER_SINGLE
++    std::unique_lock<std::mutex> lk(mutex);
++    cv.wait(lk, [&] { return !searching; });
++#endif
+ }
+ 
+ 

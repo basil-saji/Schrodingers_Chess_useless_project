@@ -6,6 +6,10 @@ export type SearchExplanation = { ply:number; move:Move; reason:string };
 
 export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fallback:boolean,
   mechanism?:'engine'|'tactical'|'legal'):SearchExplanation {
+  const derived=report.diagnostics?.fairy;
+  if (!fallback&&derived?.used==='fairy') {
+    return {ply,move,reason:`Compared Fairy-Stockfish root scores across ${derived.crossWorld} distinct representative positions. The referee accepted the move.`};
+  }
   const index=report.finalCandidateScores.findIndex(candidate=>moveKey(candidate.move)===moveKey(move));
   const evidence=report.finalCandidateScores[index]?.evidence;
   const facts:string[]=[];

@@ -2,6 +2,7 @@ import {initialMemory, inferMemory, inspectMemory, matchesEvents, projectMemory,
 import {allPowerMask, powerBit, type PowerEvent} from '../ai/jointBelief';
 import {geometricThreatProbability, threatHypotheses, type ThreatHypothesis} from '../ai/threatBelief';
 import type {WorkerFailure, WorkerStage} from '../ai/workerProtocol';
+import type {BackendName, FairyRun} from '../ai/fairy/search';
 
 export type Side = 'white' | 'black';
 export type Power = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
@@ -1859,6 +1860,9 @@ export type AiSearchReport = {
   terminalValidation?:TerminalValidationReport;
 };
 export type AiDecisionDiagnostics = {
+  fairy?:FairyRun;
+  requestedBackend?:BackendName;
+  appliedBackend?:BackendName|'tactical-fallback'|'legal-fallback';
   configuredBudgetMs?:number; effectiveBudgetMs?:number; graceAllowanceMs?:number;
   watchdogMs?:number; workerBuild?:{commit:string;engine:string;worker:string};
   ambiguousPieces?:number; eligibleRoots?:number;

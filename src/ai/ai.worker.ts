@@ -1,8 +1,11 @@
-import { AI_SEARCH_TIME_BUDGET_MS, chooseAiMoveReport, type AiSearchReport, type BeliefPosterior } from '../game/engine';
+import { AI_SEARCH_TIME_BUDGET_MS, type AiSearchReport, type BeliefPosterior } from '../game/engine';
 import { aiBuildIdentity } from './buildIdentity';
 import { AI_WORKER_PROTOCOL, failureDetails, workerClock, type WorkerRequest, type WorkerResponse, type WorkerStage } from './workerProtocol';
+import {legacyBackend,fairyBackend} from './fairy/search';
+import {createUciEngine} from './fairy/uci';
 
 const posterior:BeliefPosterior={particles:[]};
+const derived=fairyBackend(createUciEngine());
 const readyAt=workerClock();
 const build={commit:aiBuildIdentity.commit,engine:aiBuildIdentity.engine,worker:aiBuildIdentity.worker};
 const send=(response:WorkerResponse)=>self.postMessage(response);
@@ -19,7 +22,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     const timeBudgetMs=Number.isFinite(requested)?Math.max(1,Math.min(AI_SEARCH_TIME_BUDGET_MS,requested)):AI_SEARCH_TIME_BUDGET_MS;
     let seed=request.seed;
     const random=seed===undefined?undefined:()=>((seed=(Math.imul(seed!,1664525)+1013904223)>>>0)/2**32);
-    const report=await chooseAiMoveReport(request.publicState,request.beliefs,{
+    const search=request.backend==='fairy'?derived:legacyBackend;
+    const report=await search(request.publicState,request.beliefs,{
       diagnostics:request.diagnostics,timeBudgetMs,posterior,random,
       progress(next,checkpoint) {
         stage=next;
@@ -40,7 +44,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           perWorld:[],average:null,
         })),
         selectedMove:null,terminalValidation:undefined,
-        diagnostics:{effectiveBudgetMs:timeBudgetMs,workerBuild:build,diagnosticsError:failure.message}};
+        diagnostics:{effectiveBudgetMs:timeBudgetMs,workerBuild:build,diagnosticsError:failure.message,
+          fairy:response.diagnostics?.fairy&&{...response.diagnostics.fairy,selected:undefined}}};
       send({type:'result',id:request.id,report:minimal});
     }
   } catch(error) {
