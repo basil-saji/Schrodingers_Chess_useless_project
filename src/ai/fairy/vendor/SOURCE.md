@@ -9,3 +9,4 @@ The upstream files and this variant patch are provided under GPLv3. The producti
 | Corresponding upstream archive | `7f1b7c6476a4604bec6839a4eaea14bd953610b3c2a1452f50ba51a7f3f677ff` |
 | Browser loader | `eaffbaab126c1e24e8606ed50b90a6ab7f4af8993cb69d56a3373e3a26c0eb97` |
 | WASM | `cba061cd4247e6d76dfd1576a3dcb0e9eab326e2d3a0a0fa96fda1cd599cc9d1` |
+| Variant patch | `29661e46e5a55b35cee354f6c1ec8660d8cb3b00b2400ad49baed9c800921bb9` |
