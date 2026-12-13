@@ -2,7 +2,7 @@
 
 The December 13 debug export records White D2→D4 followed by Black F7→E6. In its three recorded hypothetical positions, F7→F6 was the only move legal in all three. F7→E6 was legal in none. The real referee rejected F7→F6 because the F2 piece had Rook power, which White's move had not revealed. The attached export supplied the offline fixture and reconstruction. The worker received the observer-scoped board, beliefs and independent sampling seed.
 
-Using the previous production worker at `29f156d`, 12 Edge replays of the position produced seven Legacy substitutions for empty shared-root coverage and five referee tactical fallbacks after Fairy finished. Harness seed 12 reproduced F7→F6 as the only ranked move and F7→E6 as the fallback. With the fix at the same 3-world, 1,800 ms setting, all 12 turns applied an engine intent, including one explicitly labeled safety alternative. Seed 12 retained F7→E6 via a belief-consistent targeted world and the referee accepted it after two illegal ranked moves. The independent test also reconstructs the export's exact three worlds.
+Using the previous production worker at `29f156d`, 12 Edge replays of the position produced seven Legacy substitutions for empty shared-root coverage and five referee tactical fallbacks after Fairy finished. Harness seed 12 reproduced F7→F6 as the only ranked move and F7→E6 as the fallback. With the fix at the same 3-world, 1,800 ms setting, all 12 turns applied an engine intent, including one explicitly labeled safety alternative. Seed 12's joint screen estimated F7→F6 exposure at 55.2% from possible Rook and Queen power on F2. It retained F7→E6 via a belief-consistent targeted world, and the referee accepted it after two illegal ranked moves. The independent test also reconstructs the export's exact three worlds.
 
 ## Search policy
 
@@ -34,10 +34,15 @@ Color swaps reused seed 411 and the same initial powers. Only the experimental F
 | Expanded | Stockfish 19 Lite from `single-derived` | Win, checkmate in 87 plies | Incomplete at 110 plies | 99 / 99 |
 | Expanded | Previous Fairy from `single-fair` | Win, checkmate in 43 plies | Win, checkmate in 34 plies | 39 / 39 |
 | Fixed Baseline | Previous Fairy from `single-fair` | Loss, checkmate in 40 plies | Loss, checkmate in 53 plies | 46 / 46 |
+| Expanded | Fixed Baseline | Loss, checkmate in 106 plies | Win, checkmate in 50 plies | 78 / 78 |
 
 The Expanded side recorded no referee rejections or fallback in its six games against the historical backends. Its offline audit counted one immediate winning reply allowed, zero missed immediate wins and nine 500-centipawn exposures across 193 decisions. Stockfish 19 used Legacy for six of its turns. The ply-capped game has no game result.
 
-The default remains 3 worlds / 1,800 ms. Expanded sampled more distinct worlds and reduced initial referee rejections on this set, while both settings avoided emergency fallback and tied on the measured tactical outcomes. Expanded added about 680 ms at the median. These games cover one full-game layout and do not establish a strength gain. Under severe uncertainty the referee can still reject every supplied intent and use an emergency fallback. Public geometry screens the royal destination, and castling transit safety is checked by the referee and sampled legal roots. Physical mobile performance remains unverified.
+In the direct pair, both presets applied Fairy-scored moves on all 78 decisions each with no rejected moves or fallback. Each allowed one immediate winning reply and missed zero immediate wins. The material audit counted one 500-centipawn exposure for Expanded and six for Baseline. These results come from one layout and two different game trajectories.
+
+The default remains 3 worlds / 1,800 ms. Expanded sampled more distinct worlds and reduced initial referee rejections on the matched positions. Both settings avoided emergency fallback and tied on the measured tactical outcomes in those positions, and they split the direct games by color. Expanded added about 680 ms at the median. The full games do not establish a strength gain. Under severe uncertainty the referee can still reject every supplied intent and use an emergency fallback. Public geometry screens the royal destination, and castling transit safety is checked by the referee and sampled legal roots.
+
+The TypeScript production build, 117 automated tests, and 15 first decisions across five production Edge scenarios passed. The browser scenarios covered normal play and rematch, offline reload, 4× CPU throttling, worker recovery, and delayed UCI replies. Physical mobile performance remains unverified.
 
 ## Reproduce
 

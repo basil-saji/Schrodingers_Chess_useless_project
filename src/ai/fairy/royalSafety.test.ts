@@ -1,5 +1,6 @@
 import {expect,it} from 'vitest';
-import {applyAiIntent,applyMove,createBeliefs,createGame,inspectPublicThreats,toPublicState,type GameState,type Power} from '../../game/engine';
+import {applyAiIntent,applyMove,createBeliefs,createGame,inspectPublicThreats,toPublicState,workerFallbackReport,type GameState,type Power} from '../../game/engine';
+import {buildGameExport} from '../../game/export';
 import {adaptWorld,fromUci,toUci} from './position';
 import {fairySafetyAlternatives,screenFairyRoots} from './royalSafety';
 import fixture from './royal-rejection-fixture.json';
@@ -48,4 +49,8 @@ it('retains the actual escape even when it is absent in every recorded represent
   expect(choice.fallback).toBe(false);
   expect(toUci(choice.next.lastMove!)).toBe('f7e6');
   expect(choice.rejections[0].reason).toBe('royal exposed to attack');
+  const telemetry={...workerFallbackReport('ERROR_FALLBACK',1),ply:2,selectedMove:choice.next.lastMove!,
+    diagnostics:{refereeRejections:choice.rejections}};
+  expect(buildGameExport(choice.next,{humanSide:'white',aiSide:'black',telemetry:[telemetry]}))
+    .toContain('referee rejected F7→F6 (royal exposed to attack)');
 });
