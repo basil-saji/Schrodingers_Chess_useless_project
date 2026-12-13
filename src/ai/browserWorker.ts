@@ -125,7 +125,7 @@ export function createBrowserAiWorker() {
   }
 
   function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true,
-    seed?:number, backend?:BackendName, game?:number, concealment=false, profile?:FairyPreset) {
+    seed?:number, backend?:BackendName, game?:number, concealment=false, profile?:FairyPreset,tacticalVerification=false) {
     return new Promise<AiSearchReport|null>(resolve => {
       if (cancel) { resolve(null); return; }
       const requestId = ++id;
@@ -250,7 +250,7 @@ export function createBrowserAiWorker() {
       active.addEventListener('message',onMessage);
       try {
         const postStarted = performance.now();
-        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend,game,concealment,fairyPreset:profile};
+        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend,game,concealment,fairyPreset:profile,tacticalVerification};
         active.postMessage(message);
         postedMs = performance.now() - postStarted;
       } catch (error) {

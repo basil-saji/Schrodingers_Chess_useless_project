@@ -3,6 +3,7 @@ import {applyAiIntent,applyMove,createBeliefs,createGame,inspectPublicThreats,to
 import {buildGameExport} from '../../game/export';
 import {adaptWorld,fromUci,toUci} from './position';
 import {fairySafetyAlternatives,screenFairyRoots} from './royalSafety';
+import {verifyTacticalCandidate} from './tacticalVerification';
 import fixture from './royal-rejection-fixture.json';
 
 const opening=(powers:Record<string,string>)=>{
@@ -33,6 +34,18 @@ it('reconstructs the exported root intersection and the real hidden rook rejecti
   }));
   expect(threats).toContainEqual(expect.objectContaining({id:'white-pawn-5',power:'queen',royal:true}));
   expect(view.pieces.filter(piece=>piece.side==='white').every(piece=>piece.power===undefined)).toBe(true);
+});
+
+it('records a directed royal illegality without charging it again as an exchange loss',()=>{
+  const view=toPublicState(actual,'black'),beliefs=createBeliefs(view,'black');
+  const move=fromUci('f7f6')!;
+  let seed=5;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+  const result=verifyTacticalCandidate(view,beliefs,{move,spread:0,trials:worlds.map(state=>({
+    state,weight:1/3,line:{score:{kind:'cp',value:0},depth:8,nodes:10,pv:['f7f6']},
+  }))},worlds,performance.now()+1000,random);
+  expect(result.witnesses).toContainEqual(expect.objectContaining({source:'directed',rootIllegal:true,loss:0}));
+  expect(result.adjustment).toBe(0);
 });
 
 it('retains the actual escape even when it is absent in every recorded representative board',()=>{

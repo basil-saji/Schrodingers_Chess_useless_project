@@ -1,0 +1,466 @@
+[
+  {
+    "observer": "black",
+    "powers": {
+      "a8": "pawn",
+      "b8": "rook",
+      "c8": "pawn",
+      "d8": "pawn",
+      "e8": "knight",
+      "f8": "pawn",
+      "g8": "pawn",
+      "h8": "queen",
+      "a7": "knight",
+      "b7": "bishop",
+      "c7": "rook",
+      "d7": "pawn",
+      "e7": "pawn",
+      "f7": "bishop",
+      "g7": "king",
+      "h7": "pawn",
+      "a2": "queen",
+      "b2": "king",
+      "c2": "pawn",
+      "d2": "pawn",
+      "e2": "pawn",
+      "f2": "pawn",
+      "g2": "bishop",
+      "h2": "pawn",
+      "a1": "knight",
+      "b1": "rook",
+      "c1": "pawn",
+      "d1": "knight",
+      "e1": "pawn",
+      "f1": "pawn",
+      "g1": "rook",
+      "h1": "bishop"
+    },
+    "moves": [
+      "e2e4",
+      "f7g6",
+      "d2d3",
+      "a7c6",
+      "c2c3",
+      "e8f6",
+      "b2c2",
+      "d7d6",
+      "b1b2",
+      "c6b4",
+      "b2b4",
+      "h7h5",
+      "f2f3",
+      "b7e4",
+      "d3e4",
+      "b8b4",
+      "a2a8",
+      "f6e4",
+      "a8e4",
+      "b4e4",
+      "f3e4",
+      "g6e4",
+      "g2e4",
+      "g7f7",
+      "e4d5",
+      "e7e6",
+      "d5c4",
+      "d6d5",
+      "c4b3",
+      "h8e5",
+      "c3c4",
+      "e5e4",
+      "c2b2",
+      "e4d4",
+      "b2b1",
+      "d4g1",
+      "c4d5",
+      "g1h1",
+      "d1f2",
+      "h1h2",
+      "b3c4",
+      "c7c4",
+      "d5e6",
+      "f7e6",
+      "f2g4",
+      "h2c2",
+      "a1c2"
+    ],
+    "decisions": [
+      [
+        46
+      ]
+    ],
+    "traces": {
+      "46": {
+        "selected": "h2c2",
+        "worlds": [
+          {
+            "white-rook-0": "pawn",
+            "white-bishop-2": "pawn",
+            "white-queen-3": "knight",
+            "white-king-4": "bishop",
+            "white-bishop-5": "pawn",
+            "white-pawn-1": "king"
+          },
+          {
+            "white-rook-0": "pawn",
+            "white-bishop-2": "pawn",
+            "white-queen-3": "knight",
+            "white-king-4": "bishop",
+            "white-bishop-5": "knight",
+            "white-pawn-1": "king"
+          },
+          {
+            "white-rook-0": "pawn",
+            "white-bishop-2": "knight",
+            "white-queen-3": "knight",
+            "white-king-4": "pawn",
+            "white-bishop-5": "pawn",
+            "white-pawn-1": "king"
+          }
+        ],
+        "lines": [
+          {
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "pv": [
+              "h2c2"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "pv": [
+              "h2c2"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "pv": [
+              "h2c2"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "observer": "white",
+    "powers": {
+      "a8": "pawn",
+      "b8": "bishop",
+      "c8": "pawn",
+      "d8": "pawn",
+      "e8": "bishop",
+      "f8": "pawn",
+      "g8": "king",
+      "h8": "rook",
+      "a7": "queen",
+      "b7": "pawn",
+      "c7": "pawn",
+      "d7": "rook",
+      "e7": "pawn",
+      "f7": "knight",
+      "g7": "pawn",
+      "h7": "knight",
+      "a2": "knight",
+      "b2": "pawn",
+      "c2": "pawn",
+      "d2": "king",
+      "e2": "rook",
+      "f2": "pawn",
+      "g2": "pawn",
+      "h2": "rook",
+      "a1": "bishop",
+      "b1": "pawn",
+      "c1": "pawn",
+      "d1": "pawn",
+      "e1": "knight",
+      "f1": "queen",
+      "g1": "bishop",
+      "h1": "pawn"
+    },
+    "moves": [
+      "e1d3",
+      "d7d6",
+      "b2b4",
+      "c7c5",
+      "d2e1",
+      "e8b5",
+      "b4c5",
+      "d6d5",
+      "a1b2",
+      "d5c5",
+      "d3c5",
+      "a7a5",
+      "b2c3",
+      "a5a3",
+      "c3b4",
+      "a3b4",
+      "a2b4",
+      "b7b6",
+      "c5d3",
+      "c8c7",
+      "d1d2",
+      "c7c6",
+      "g2g4",
+      "c6c5",
+      "f2f4",
+      "c5b4",
+      "f1f3",
+      "e7e5",
+      "f3a8",
+      "e5f4",
+      "g1b6",
+      "d8d7",
+      "a8d5",
+      "h7g5",
+      "b6c5",
+      "b8e5",
+      "d3e5",
+      "g5e6",
+      "c5f8",
+      "e6f8",
+      "d5b5",
+      "f8g6",
+      "e5g6",
+      "h8h3",
+      "g6e7",
+      "g8f8",
+      "b5b8",
+      "f7d8",
+      "h2h3",
+      "f8e8",
+      "h3h8",
+      "e8f7",
+      "b8f4"
+    ],
+    "decisions": [
+      [
+        43
+      ],
+      [
+        45
+      ],
+      [
+        47
+      ]
+    ],
+    "traces": {
+      "43": {
+        "selected": "e5g6",
+        "worlds": [
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "rook",
+            "black-knight-6": "king",
+            "black-rook-7": "knight",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn",
+            "black-pawn-7": "knight"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "pawn",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn",
+            "black-pawn-7": "knight"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "pawn",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "rook",
+            "black-pawn-6": "knight",
+            "black-pawn-7": "knight"
+          }
+        ],
+        "lines": [
+          {
+            "score": {
+              "kind": "mate",
+              "value": 5
+            },
+            "pv": [
+              "e5g6",
+              "h8g6",
+              "e2e8",
+              "g6f8",
+              "e8f8",
+              "g8f8",
+              "h2h8",
+              "f8e7",
+              "b5e5"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 3
+            },
+            "pv": [
+              "e5g6",
+              "f7g6",
+              "b5d5",
+              "g8f8",
+              "h2h8"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 6
+            },
+            "pv": [
+              "e5g6",
+              "f7f8",
+              "b5d7",
+              "g7h5",
+              "h2h5",
+              "f8f7",
+              "d7e8",
+              "g8g7",
+              "e8h8",
+              "g7g6",
+              "h8h6"
+            ]
+          }
+        ]
+      },
+      "45": {
+        "selected": "g6e7",
+        "worlds": [
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "knight"
+          }
+        ],
+        "lines": [
+          {
+            "score": {
+              "kind": "mate",
+              "value": 2
+            },
+            "pv": [
+              "g6e7",
+              "g8f8",
+              "b5b8"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 5
+            },
+            "pv": [
+              "g6e7",
+              "g8f8",
+              "b5b8",
+              "g7e8",
+              "e7f5",
+              "f8g8",
+              "h2h3",
+              "g8f8",
+              "b8e8"
+            ]
+          }
+        ]
+      },
+      "47": {
+        "selected": "b5b8",
+        "worlds": [
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "knight",
+            "black-pawn-6": "pawn"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn"
+          },
+          {
+            "black-bishop-2": "pawn",
+            "black-queen-3": "pawn",
+            "black-knight-6": "king",
+            "black-rook-7": "rook",
+            "black-pawn-4": "pawn",
+            "black-pawn-5": "pawn",
+            "black-pawn-6": "pawn"
+          }
+        ],
+        "lines": [
+          {
+            "score": {
+              "kind": "mate",
+              "value": 5
+            },
+            "pv": [
+              "b5b8",
+              "f7d8",
+              "h2h3",
+              "d7d6",
+              "e7g6",
+              "f8g8",
+              "b8d8",
+              "g8f7",
+              "g6h8"
+            ]
+          },
+          {
+            "score": {
+              "kind": "mate",
+              "value": 1
+            },
+            "pv": [
+              "b5b8"
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

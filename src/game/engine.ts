@@ -1799,12 +1799,12 @@ function applyDirectedRisk(view:PublicState,beliefs:BeliefState,leaders:AiCandid
 }
 
 /** Inspect geometry on public occupancy before testing legal exchanges in targeted worlds. */
-function threatsAfterIntent(board:GameState, beliefs:BeliefState, move:Move) {
+function threatsAfterIntent(board:GameState, beliefs:BeliefState, move:Move, minimumMoverValue=value.rook) {
   const mover=at(board,move.from);
   if(!mover) return [];
   const after=simulate(board,mover,move.to,move.promotion);
   const targets=after.pieces.filter(piece=>piece.side===beliefs.observer&&
-    (piece.power==='king'||piece.power==='queen'||piece.id===mover.id&&value[piece.power]>=value.rook));
+    (piece.power==='king'||piece.power==='queen'||piece.id===mover.id&&value[piece.power]>=minimumMoverValue));
   const attacks=after.pieces.filter(piece=>piece.side!==beliefs.observer).flatMap(piece=>{
     const available=beliefs[piece.id];
     if (!Array.isArray(available)) return [];
@@ -1814,8 +1814,14 @@ function threatsAfterIntent(board:GameState, beliefs:BeliefState, move:Move) {
   return threatHypotheses(attacks,beliefs.probabilities);
 }
 
-export function inspectPublicThreats(view:PublicState, beliefs:BeliefState, move:Move) {
-  return threatsAfterIntent(worldFromPublic(view),beliefs,move);
+export function inspectPublicThreats(view:PublicState, beliefs:BeliefState, move:Move, minimumMoverValue=value.rook) {
+  return threatsAfterIntent(worldFromPublic(view),beliefs,move,minimumMoverValue);
+}
+
+export function inspectImmediateReplyLoss(state:GameState,deadline:number) {
+  const progress={completed:true};
+  const loss=immediateReplyLoss(state,true,deadline,progress);
+  return {loss:Math.min(value.queen,loss),terminal:loss>=MATE_TT_THRESHOLD,complete:progress.completed};
 }
 
 function screenBeliefRisk(view:PublicState, beliefs:BeliefState, leaders:AiCandidate[], ranked:AiCandidate[],
@@ -1904,7 +1910,7 @@ export type AiDecisionDiagnostics = {
   diagnosticsError?:string;
   belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; threatMs:number; selectedRisk?:BeliefRisk} & BeliefWork;
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean; fairyPreset?:import('../ai/fairy/config').FairyPreset;
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean; fairyPreset?:import('../ai/fairy/config').FairyPreset; tacticalVerification?:boolean;
   experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode;
   progress?:(stage:WorkerStage,checkpoint?:AiSearchReport)=>void };
 

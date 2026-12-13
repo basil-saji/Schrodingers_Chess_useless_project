@@ -2,14 +2,14 @@ import type {AiSearchReport, BeliefState, PublicState} from '../game/engine';
 import type {BackendName} from './fairy/search';
 import type {FairyPreset} from './fairy/config';
 
-export const AI_WORKER_PROTOCOL = 4;
+export const AI_WORKER_PROTOCOL = 5;
 export const workerClock = () => (Number.isFinite(performance.timeOrigin)
   ? performance.timeOrigin : Date.now() - performance.now()) + performance.now();
 export type WorkerBuild = {commit:string; engine:string; worker:string};
 export type WorkerStage = 'startup'|'request'|'belief'|'generation'|'screening'|'search'|'finalizing'|'response';
 export type WorkerFailure = {kind:string; stage:WorkerStage; message:string; name?:string; stack?:string; asset?:string};
 export type WorkerRequest = {
-  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number; backend?:BackendName; game?:number; concealment?:boolean; fairyPreset?:FairyPreset;
+  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number; backend?:BackendName; game?:number; concealment?:boolean; fairyPreset?:FairyPreset; tacticalVerification?:boolean;
 };
 export type WorkerCommand = WorkerRequest
   | {type:'prepare-fairy'; token:number; game:number}

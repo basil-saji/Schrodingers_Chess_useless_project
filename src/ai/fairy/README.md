@@ -26,6 +26,10 @@ The experiment defaults to off. Set `VITE_FAIRY_CONCEALMENT=1` for an opt-in dev
 
 The [royal-safety report](ROYAL-SAFETY.md) documents the recorded F7→F6 rejection, the new candidate policy, four matched budget presets and browser match results. Singleplayer uses the internal 3-world, 1,800 ms default. The larger presets are available to the benchmark harness.
 
+### Tactical verification experiment
+
+Tactical verification is off by default. Set `VITE_FAIRY_TACTICAL_VERIFICATION=1` before building or starting the dev server to enable it. It checks promising moves using legal replies in additional evidence-consistent worlds, and records sampled mate confidence, defender witnesses and ranking adjustments in Game Debug Export. Concealment remains independent and off by default. See the [tactical verification report](TACTICAL-VERIFICATION.md) for replay and A/B results.
+
 ## Build and test
 
 Run `npm run build` and `npm test` at the repository root. To rebuild from corresponding source, activate Emscripten 6.0.9 and run these commands from `src` using Bash.

@@ -33,7 +33,8 @@ async function searchTurn(request:WorkerRequest) {
     const random=seed===undefined?undefined:()=>((seed=(Math.imul(seed!,1664525)+1013904223)>>>0)/2**32);
     const search=request.backend==='fairy'?derived:legacyBackend;
     const report=await search(request.publicState,request.beliefs,{
-      diagnostics:request.diagnostics,timeBudgetMs,posterior,random,cancelled:()=>turn.cancelled,concealment:request.concealment,fairyPreset:request.fairyPreset,
+      diagnostics:request.diagnostics,timeBudgetMs,posterior,random,cancelled:()=>turn.cancelled,concealment:request.concealment,
+      fairyPreset:request.fairyPreset,tacticalVerification:request.tacticalVerification,
       progress(next,checkpoint) {
         if(turn.cancelled) return;
         stage=next;

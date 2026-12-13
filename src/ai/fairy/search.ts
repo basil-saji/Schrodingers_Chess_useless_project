@@ -6,6 +6,7 @@ import {fairyVersion, type createUciEngine, type UciAnalysis, type UciLine} from
 import {movementDisclosure} from './concealment';
 import {fairyPreset} from './config';
 import {fairySafetyAlternatives, screenFairyRoots} from './royalSafety';
+import {assessMate,verifyTacticalCandidate,type MateAssessment,type TacticalCandidate,type TacticalRun} from './tacticalVerification';
 
 export type BackendName='legacy'|'fairy';
 export type DecisionBackend=(state:PublicState,beliefs:BeliefState,options:AiSearchOptions)=>Promise<AiSearchReport>;
@@ -22,6 +23,8 @@ export type FairyRun={
     method?:string; threats:string[]; stressIllegal:number; targetedLegal:boolean}[]};
   alternatives?:{move:string; source:'representative'|'targeted'|'public geometry'}[];
   lateReplies?:number; maxReplyDrainMs?:number;
+  mate?:MateAssessment;
+  verification?:TacticalRun;
   concealment?:{model:'public movement'; elapsedMs:number; baseline:string; baselineBits?:number; selectedBits?:number; changed:boolean};
   selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
 };
@@ -227,9 +230,32 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         const root=safety.roots.get(move)!;
         const royalRisk=Math.max(1-mass,root.risk??0);
         const utility=.77*mean+.23*Math.min(...values)-.12*loss-1.1*royalRisk;
-        return [{move, scores, applicable, mass, depth, utility, royalRisk}];
+        return [{move, scores, applicable, mass, depth, utility, royalRisk,spread:Math.max(...values)-Math.min(...values)}];
       }).sort((a,b)=>b.utility-a.utility||b.depth-a.depth);
       if(!ranking.length) return fallback('No constrained candidate received comparable scores in every world','coverage');
+      const tactical=(item:typeof ranking[number]):TacticalCandidate=>({
+        move:safety.roots.get(item.move)!.move,spread:item.spread,
+        trials:item.applicable.map((index,i)=>({state:positions[index].state,weight:weights[index],line:item.scores[i]})),
+      });
+      const penalties=new Map<string,number>();
+      if(options.tacticalVerification) {
+        const begin=performance.now();
+        const end=Math.min(deadline-65,begin+45);
+        const previous=ranking[0];
+        const assessments:TacticalRun['assessments']=[];
+        const leaders=ranking.slice(0,3).filter(item=>previous.utility-item.utility<=.49);
+        for(const [index,item] of leaders.entries()) {
+          const now=performance.now();
+          if(end-now<5) break;
+          const allocation=now+(end-now)/(leaders.length-index);
+          const assessment=verifyTacticalCandidate(view,conditioning,tactical(item),worlds,allocation,options.random);
+          assessments.push(assessment);
+          penalties.set(item.move,assessment.adjustment);
+        }
+        ranking.sort((a,b)=>(b.utility-(penalties.get(b.move)??0))-(a.utility-(penalties.get(a.move)??0))||b.depth-a.depth);
+        run.verification={elapsedMs:performance.now()-begin,baseline:previous.move,selected:ranking[0].move,
+          changed:ranking[0]!==previous,assessments};
+      }
       const baseline=ranking[0];
       if(options.concealment) {
         const begin=performance.now();
@@ -239,7 +265,8 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         // original search order. Limit the adjustment to close tactical peers.
         if(ranking.length>1&&baseline.depth>=4&&ranking.every(item=>item.mass>.999&&item.scores.every(line=>line.score.kind==='cp'))&&
             positions.every(({state})=>!inCheck(state,view.turn))) {
-          const peer=ranking.filter(item=>item.depth>=4&&item.royalRisk<=baseline.royalRisk&&baseline.utility-item.utility<=.015&&
+          const peer=ranking.filter(item=>item.depth>=4&&item.royalRisk<=baseline.royalRisk&&
+            (penalties.get(item.move)??0)<=(penalties.get(baseline.move)??0)&&baseline.utility-item.utility<=.015&&
             item.scores.every((line,i)=>line.score.value>=baseline.scores[i].score.value-15));
           const measure=peer.length>1?movementDisclosure(view,view.turn,end):undefined;
           const bits=(move:string)=>{
@@ -280,13 +307,15 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       });
       run.candidateCoverage=ranking.length;
       run.ranked=ranking.map(item=>item.move);
+      run.mate=run.verification?.assessments.find(item=>item.move===top.move)?.mate??assessMate(view,conditioning,tactical(top));
       run.royalScreen.candidates=[...new Set([...ranking.map(item=>item.move),...reserve])].map(move=>{
         const {coverage,risk,riskMethod,threats,stressIllegal,targetedLegal}=safety.roots.get(move)!;
         return {move,coverage,risk,method:riskMethod,threats:threats.map(({id,power})=>`${id}:${power}`),stressIllegal,targetedLegal};
       });
       run.used='fairy';
       run.wallMs=performance.now()-started;
-      run.selected={move:top.move,utility:top.utility,worlds:top.scores.map((line,i)=>({...line,weight:weights[top.applicable[i]]}))};
+      run.selected={move:top.move,utility:top.utility-(penalties.get(top.move)??0),
+        worlds:top.scores.map((line,i)=>({...line,weight:weights[top.applicable[i]]}))};
       let snapshot:ReturnType<typeof inspectMemory>|undefined;
       let diagnosticsError:string|undefined;
       if(options.diagnostics&&beliefs.memory&&performance.now()<deadline-30) {
