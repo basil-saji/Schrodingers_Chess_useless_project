@@ -16,7 +16,7 @@ The existing memory, joint posterior and sampled-world generator run in the AI w
 
 The landing page prewarms Fairy. The worker signals Fairy readiness after it verifies the WASM build identity, loads the Schrödinger variant, disables NNUE and receives UCI `readyok`. Play can start while preparation runs. The first AI decision starts its 1,800 ms clock after readiness and includes sampling, discovery, evaluation and bounded recovery. One failed preparation is retried. The match displays its preparation status and identifies emergency decisions.
 
-Rematches keep the WASM instance and clear the UCI game state and sampled posterior before searching. Cancelling a turn invalidates its request while any native timed command finishes. The worker drains `bestmove` before issuing another search and retires unresponsive sessions. Single-threaded native search uses `movetime` and reserves transport time within each allocation. Debug exports record Fairy readiness, recovery, effective budget, search coverage, requested and applied engine, and fallback reason. The PWA caches a matching content-hashed loader and WASM pair for offline startup.
+Rematches keep the WASM instance and clear the UCI game state and sampled posterior before searching. Cancelling a turn invalidates its request while any native timed command finishes. The worker drains `bestmove` before issuing another search and retires unresponsive sessions. Single-threaded native search uses `movetime`. The scheduler allows up to 150 ms after a command's allocation to drain a delayed reply, staying within the turn budget and rebalancing later slots. Debug exports record Fairy readiness, recovery, late replies, effective budget, search coverage, requested and applied engine, and fallback reason. The PWA caches a matching content-hashed loader and WASM pair for offline startup.
 
 ### Concealment experiment
 
@@ -50,9 +50,10 @@ FAIRY_RIVAL=stockfish19 node ai/replayWorkerIncident.mjs working fairy-positions
 FAIRY_SEEDS=411 FAIRY_RIVAL=legacy node ai/replayWorkerIncident.mjs working fairy-match 1 /tmp/vs-legacy.json
 FAIRY_SEEDS=411 FAIRY_RIVAL=stockfish19 node ai/replayWorkerIncident.mjs working fairy-match 1 /tmp/vs-stockfish19.json
 FAIRY_SEEDS=411 FAIRY_PLIES=140 node ai/replayWorkerIncident.mjs working fairy-concealment 1 /tmp/concealment.json
+FAIRY_SEEDS=29 FAIRY_PLIES=75 node ai/replayWorkerIncident.mjs working fairy-concealment 1 /tmp/concealment-29.json
 ```
 
-After `npm run build`, run the production UI smoke test from `src` with `node ai/fairy/browserSmoke.mjs ../dist normal`. Run it again with `slow`, `offline` and `recovery` for throttled cold WASM startup, offline PWA reload and an injected worker load failure.
+After `npm run build`, run the production UI smoke test from `src` with `node ai/fairy/browserSmoke.mjs ../dist normal`. Run it again with `slow`, `offline`, `recovery` and `drain` for throttled cold WASM startup, offline PWA reload, an injected worker load failure and a delayed `bestmove` response. Set `FAIRY_SMOKE_EXPECT_CONCEALMENT=1` when checking a build made with `VITE_FAIRY_CONCEALMENT=1`.
 
 ## Measured results
 
@@ -60,17 +61,19 @@ After `npm run build`, run the production UI smoke test from `src` with `node ai
 
 The previous production build reproduced the first-turn failure in Edge with 4× CPU throttling and a 1.6 s WASM response delay. It exported `Fairy-Stockfish initialization pending`, zero searched worlds, and an applied Legacy move. The revised build completed and applied Fairy's first decision in 12/12 seeded games across normal, throttled, offline and injected worker-load failure runs. That includes both AI colors, a rematch during an active turn, and returning through the landing page. Effective search budgets were 1,778–1,799 ms. The throttled test measured 2.53 s WASM readiness. Offline and normal games reused one worker, and injected recovery used exactly two workers. The controller kept the referee powers out of worker requests. A separate unseeded investigation reached Fairy cross-world search but required a referee fallback when no ranked intent was legal in the actual hidden position. Physical mobile performance remains unverified.
 
-The concealment comparison used seed 411 and swapped colors. The game with concealment as Black ended in a checkmate win at 58 plies. The game with concealment as White reached the 140-ply cap and was recorded as incomplete. Both settings search the same way unless the disclosure test changes candidate order.
+A separate Edge regression delayed the first real WASM `bestmove` reply by 130 ms. With initialization already complete, the build before the drain-window fix reproduced `Fairy-Stockfish UCI deadline (go movetime)` during candidate discovery. The fixed build applied all three first moves from Fairy, including the reply received 86 ms after its allocation. It kept the native search allocation and total decision budget unchanged. Three further throttled starts passed with the concealment build enabled and its diagnostics present.
+
+The concealment comparison used seeds 411 and 29 with colors swapped. With concealment as Black on seed 411, the game ended in a checkmate win at 58 plies. The other three games were incomplete at their 140- or 75-ply caps. Both settings search the same way unless the disclosure test changes candidate order.
 
 | Measurement | Concealment on | Concealment off |
 | --- | ---: | ---: |
-| Fairy decisions | 99/99 | 99/99 |
+| Fairy decisions | 174/174 | 174/174 |
 | Budget, initialization or worker failures | 0 | 0 |
 | Missed immediate wins / allowed immediate winning replies | 0 / 0 | 0 / 1 |
-| Mean bits disclosed per move, movement model | 0.441 | 0.494 |
-| Median / p95 decision time | 1,432 / 1,451 ms | 1,431 / 1,450 ms |
+| Mean bits disclosed per move, movement model | 0.491 | 0.568 |
+| Median / p95 decision time | 1,430 / 1,446 ms | 1,429 / 1,442 ms |
 
-Concealment estimated disclosure for 11 baseline moves and changed zero choices. The longest measurement took 9.5 ms. The games provide no evidence that enabling the experiment improves play.
+Concealment estimated disclosure for 23 baseline moves and changed one choice. Its estimate for that move fell from 1.807 to 0.485 bits. The longest measurement took 9.5 ms. These games are insufficient to establish playing-strength benefit.
 
 ### Original variant and engine comparisons
 

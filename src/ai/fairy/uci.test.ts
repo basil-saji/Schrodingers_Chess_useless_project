@@ -62,6 +62,22 @@ it('waits for bestmove before allowing a rematch reset',async()=>{
   engine.retire();
 });
 
+it('drains bestmove after the work allocation without giving the engine extra compute',async()=>{
+  const transport=new Transport();
+  const engine=createUciEngine(()=>transport as unknown as Worker);
+  await engine.ready(performance.now()+500);
+  transport.stall=true;
+  const start=performance.now();
+  const pending=engine.analyze(position,start+10,[],2,start+500);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  expect(transport.commands.at(-1)).toBe('go movetime 1');
+  transport.reply('bestmove e2e4');
+  const result=await pending;
+  expect(result.best).toBe('e2e4');
+  expect(result.drainMs).toBeGreaterThan(0);
+  engine.retire();
+});
+
 it('retires a stalled engine without queueing stop, then ignores its reply during recovery',async()=>{
   const transports:Transport[]=[];
   const engine=createUciEngine(()=>{

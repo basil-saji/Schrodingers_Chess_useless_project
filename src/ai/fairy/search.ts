@@ -2,7 +2,7 @@ import {applyMove, chooseAiMoveReport, emergencyAiIntents, inCheck, sampledWorld
   type BeliefState, type GameState, type Power, type PublicState} from '../../game/engine';
 import {inspectMemory} from '../beliefMemory';
 import {adaptWorld, fromUci, toUci, type ResolvedPosition} from './position';
-import {fairyVersion, type createUciEngine, type UciLine} from './uci';
+import {fairyVersion, type createUciEngine, type UciAnalysis, type UciLine} from './uci';
 import {movementDisclosure} from './concealment';
 
 export type BackendName='legacy'|'fairy';
@@ -15,6 +15,7 @@ export type FairyRun={
   terminalWorlds?:number;
   capturedRoyalExclusions?:number;
   discovery:number; crossWorld:number; rootChecks:number;
+  lateReplies?:number; maxReplyDrainMs?:number;
   concealment?:{model:'public movement'; elapsedMs:number; baseline:string; baselineBits?:number; selectedBits?:number; changed:boolean};
   selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
 };
@@ -31,6 +32,9 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
     const budget=options.timeBudgetMs??1800;
     const deadline=started+budget;
     const finishAt=deadline-280;
+    // Keep the native allocation small. A busy worker may deliver bestmove
+    // late, so let it drain inside the turn reserve and rebalance later slots.
+    const replyBy=(allocation:number)=>Math.min(allocation+150,deadline-135);
     const run:FairyRun={requested:'fairy',used:'legacy',version:fairyVersion,
       sampled:0,distinct:0,compatible:0,wallMs:0,discovery:0,crossWorld:0,rootChecks:0};
     const draws:number[]=[];
@@ -124,14 +128,21 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       const proven=new Set(sharedRoots);
       const discoveryEnd=performance.now()+Math.max(0,finishAt-performance.now())*.38;
       let nodes=0;
+      const recordAnalysis=({lines,drainMs}:UciAnalysis)=>{
+        nodes+=Math.max(0,...lines.map(line=>line.nodes));
+        if(drainMs>0) {
+          run.lateReplies=(run.lateReplies??0)+1;
+          run.maxReplyDrainMs=Math.max(run.maxReplyDrainMs??0,drainMs);
+        }
+      };
       for(const [index,{position,state}] of positions.entries()) {
         checkCancelled();
         const end=performance.now()+(discoveryEnd-performance.now())/(positions.length-index);
         if(end-performance.now()<45) return fallback('Fairy-Stockfish candidate discovery did not finish','budget');
-        const analysis=await engine.analyze(position,end,sharedRoots,Math.min(2,sharedRoots.length));
+        const analysis=await engine.analyze(position,end,sharedRoots,Math.min(2,sharedRoots.length),replyBy(end));
         if(!sharedRoots.includes(analysis.best)) return fallback('Fairy-Stockfish returned an invalid discovery move','invalid-result');
         run.discovery++;
-        nodes+=Math.max(0,...analysis.lines.map(line=>line.nodes));
+        recordAnalysis(analysis);
         candidateMoves.add(analysis.best);
         for(const line of analysis.lines) if(position.legal.has(line.pv[0])) candidateMoves.add(line.pv[0]);
         for(const uci of proven) {
@@ -151,10 +162,10 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         checkCancelled();
         const end=performance.now()+(finishAt-performance.now())/(positions.length-index);
         if(end-performance.now()<45) return fallback('Fairy-Stockfish cross-world allocation expired','budget');
-        const analysis=await engine.analyze(position,end,common,common.length);
+        const analysis=await engine.analyze(position,end,common,common.length,replyBy(end));
         if(!common.includes(analysis.best)) return fallback('Fairy-Stockfish returned a move outside the constrained roots','invalid-result');
         run.crossWorld++;
-        nodes+=Math.max(0,...analysis.lines.map(line=>line.nodes));
+        recordAnalysis(analysis);
         const map=new Map<string,UciLine>();
         for(const line of analysis.lines) {
           if(!common.includes(line.pv[0])) continue;

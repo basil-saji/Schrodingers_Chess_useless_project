@@ -5,7 +5,7 @@ import type {ResolvedPosition} from './position';
 export const fairyVersion='Fairy-Stockfish 718ebc6 · Schrodinger classical v1';
 export type UciScore={kind:'cp'|'mate'; value:number};
 export type UciLine={score:UciScore; depth:number; nodes:number; pv:string[]};
-export type UciAnalysis={best:string; lines:UciLine[]};
+export type UciAnalysis={best:string; lines:UciLine[]; drainMs:number};
 
 export function parseInfo(line:string):{index:number;line:UciLine}|undefined {
   if(!line.startsWith('info depth ')||/\b(?:upperbound|lowerbound)\b/.test(line)) return;
@@ -163,15 +163,15 @@ export function createUciEngine(spawn?:()=>Worker) {
         },deadline);
       });
     },
-    analyze(position:ResolvedPosition, deadline:number, roots:readonly string[] = [], multiPv=2) {
+    analyze(position:ResolvedPosition, allocationEnd:number, roots:readonly string[] = [], multiPv=2, deadline=allocationEnd) {
       return action(()=>{
         const lines=new Map<number,UciLine>();
         const start=performance.now();
         // This single-threaded WASM search owns its worker while running. A
         // posted stop would queue behind go and could affect the next command.
         // Bound native thinking instead and drain bestmove before reusing UCI.
-        const transportReserve=Math.min(95,Math.max(40,(deadline-start)*.4));
-        const compute=Math.max(1,Math.floor(deadline-start-transportReserve));
+        const transportReserve=Math.min(95,Math.max(40,(allocationEnd-start)*.4));
+        const compute=Math.max(1,Math.floor(Math.min(allocationEnd,deadline)-start-transportReserve));
         return exchange([
           `setoption name MultiPV value ${multiPv}`,position.command,
           `go movetime ${compute}${roots.length?' searchmoves '+roots.join(' '):''}`,
@@ -179,7 +179,7 @@ export function createUciEngine(spawn?:()=>Worker) {
           const info=parseInfo(line);
           if(info) lines.set(info.index,info.line);
           const result=/^bestmove (\S+)/.exec(line);
-          return result?{best:result[1],lines:[...lines.values()]}:undefined;
+          return result?{best:result[1],lines:[...lines.values()],drainMs:Math.max(0,performance.now()-allocationEnd)}:undefined;
         },deadline);
       });
     },

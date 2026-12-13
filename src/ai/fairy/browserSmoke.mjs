@@ -8,7 +8,9 @@ import { readFile } from 'node:fs/promises';
 
 let networkAvailable=true;
 const [directory,mode='normal']=process.argv.slice(2);
-if(!directory||!['normal','slow','offline','recovery'].includes(mode)) throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery]');
+if(!directory||!['normal','slow','offline','recovery','drain'].includes(mode))
+  throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain]');
+const expectConcealment=process.env.FAIRY_SMOKE_EXPECT_CONCEALMENT==='1';
 const active=resolve(directory);
 const urlPromise=()=> 'http://127.0.0.1:'+server.address().port+'/';
 const mime = {'.js':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json',
@@ -19,7 +21,23 @@ const server=createServer(async(req,res)=>{
   if(mode==='slow'&&path.includes('fairy-schrodinger')&&path.endsWith('.wasm')) await new Promise(done=>setTimeout(done,1600));
   const file=resolve(active,'.'+(path==='/'?'/index.html':path));
   if(!file.startsWith(active+sep)) {res.writeHead(400).end();return;}
-  try {const bytes=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream','Cache-Control':'no-store'}).end(bytes);}
+  try {
+    let bytes=await readFile(file);
+    if(mode==='drain'&&path.includes('fairy-schrodinger')&&path.endsWith('.js')) {
+      // Keep the real WASM search and delay just the first UCI terminal reply.
+      bytes=Buffer.concat([Buffer.from(`(() => {
+        let sent = false;
+        const post = self.postMessage.bind(self);
+        self.postMessage = (line, ...args) => {
+          if (!sent && typeof line === 'string' && line.startsWith('bestmove ')) {
+            sent = true;
+            setTimeout(() => post(line, ...args), 130);
+          } else post(line, ...args);
+        };
+      })();\n`),bytes]);
+    }
+    res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream','Cache-Control':'no-store'}).end(bytes);
+  }
   catch {res.writeHead(404).end();}
 });
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -184,11 +202,14 @@ async function run() {
       throw Error(output.split('\n').filter(line=>line.includes('backend')||line.includes('worker stage')).join('\n'));
     if(mode==='recovery'&&!output.includes('Fairy initialization recovered after worker-load'))
       throw Error('Recovery reason was not exported');
+    if(output.includes('"concealment":{')!==expectConcealment)
+      throw Error('The production concealment setting did not match the test configuration');
     const [,budget]=/budget configured\/effective\/grace\/watchdog 1800\/([\d.]+)/.exec(output)??[];
     if(Number(budget)<1650||!budget) throw Error('First move lost search time to startup');
     games.push({ai:humanWhite?'black':'white',budget:Number(budget),
       applied:/applied engine ([\w-]+)/.exec(output)?.[1],
-      startupMs:Number(/WASM startup ([\d.]+)/.exec(output)?.[1])});
+      startupMs:Number(/WASM startup ([\d.]+)/.exec(output)?.[1]),
+      maxReplyDrainMs:Number(/"maxReplyDrainMs":([\d.]+)/.exec(output)?.[1]??0)});
     if(games.length<3){
       await evaluate(`window.seed=29;window.humanWhite=${!humanWhite}`);
       if(humanWhite){
@@ -202,6 +223,7 @@ async function run() {
   if(workerStarts!==(mode==='recovery'?2:1)||decisions.some(decision=>!decision.privateView)||
      new Set(decisions.map(decision=>decision.worker)).size!==1) throw Error('Worker reuse or privacy failed '+JSON.stringify({workerStarts,decisions}));
   if(errors.length) throw Error(errors.join('\n'));
+  if(mode==='drain'&&!games.some(game=>game.maxReplyDrainMs>0)) throw Error('The delayed UCI reply was not observed');
   if(!games.some(game=>game.ai==='white'&&game.applied==='fairy')||
      !games.some(game=>game.ai==='black'&&game.applied==='fairy')) throw Error('A color never applied a Fairy first move '+JSON.stringify(games));
   console.log(JSON.stringify({mode,workerStarts,decisions,games}));
