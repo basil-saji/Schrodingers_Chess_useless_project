@@ -22,6 +22,10 @@ Rematches keep the WASM instance and clear the UCI game state and sampled poster
 
 The experiment defaults to off. Set `VITE_FAIRY_CONCEALMENT=1` for an opt-in development or production build. It counts the consistent original power assignments before and after a candidate's public movement, using the same geometry and inventory constraints as inference. The log ratio estimates revealed bits from public movement and special-move evidence. It omits check evidence and the opponent's private observations. It uses up to 16 ms of the existing budget and can reorder only close centipawn candidates that remain within 15 cp of the baseline in each sampled world. Checked positions, mate scores and shallow searches keep the original order. Enabled exports record the baseline, estimated disclosure, change and elapsed time.
 
+### Royal safety and search presets
+
+The [royal-safety report](ROYAL-SAFETY.md) documents the recorded F7→F6 rejection, the new candidate policy, four matched budget presets and browser match results. Singleplayer uses the internal 3-world, 1,800 ms default. The larger presets are available to the benchmark harness.
+
 ## Build and test
 
 Run `npm run build` and `npm test` at the repository root. To rebuild from corresponding source, activate Emscripten 6.0.9 and run these commands from `src` using Bash.

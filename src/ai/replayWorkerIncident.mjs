@@ -15,6 +15,7 @@ const src=dirname(here);
 const repo=dirname(src);
 const buildRoot=mkdtempSync(join(tmpdir(),'chess-worker-build-'));
 const fixtures=JSON.parse(readFileSync(join(here,'worker-incident-fixtures.json'),'utf8'));
+const rejectedOpening=JSON.parse(readFileSync(join(here,'fairy','royal-rejection-fixture.json'),'utf8'));
 const read=(path)=>ref==='working'?readFileSync(join(repo,path),'utf8'):
   execFileSync('git',['show',`${ref}:${path}`],{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const sources=['game/engine.ts','ai/ai.worker.ts','ai/buildIdentity.ts','ai/beliefMemory.ts','ai/jointBelief.ts',
@@ -23,10 +24,13 @@ const baseSources=[...sources];
 const fairyAssets=['position.ts','search.ts','uci.ts','vendor/fairy-schrodinger.js','vendor/fairy-schrodinger.wasm'];
 sources.push(...fairyAssets.map(path=>'ai/fairy/'+path));
 sources.push('ai/fairy/concealment.ts');
+sources.push('ai/fairy/config.ts','ai/fairy/royalSafety.ts');
 const fairyScenario=scenario.startsWith('fairy-');
 const concealmentScenario=scenario==='fairy-concealment';
-const rival=process.env.FAIRY_RIVAL==='stockfish19'?'stockfish19':'legacy';
-const references={legacy:'85185358b1d2fa5a836386ee904d09e3d4bfb1b2',stockfish19:'0cc16140bd3815fecc7345fb7b134b5c70998f65'};
+const sameFairy=scenario==='fairy-profile-match'||concealmentScenario;
+const rival=['stockfish19','fairy'].includes(process.env.FAIRY_RIVAL)?process.env.FAIRY_RIVAL:'legacy';
+const references={legacy:'85185358b1d2fa5a836386ee904d09e3d4bfb1b2',stockfish19:'0cc16140bd3815fecc7345fb7b134b5c70998f65',
+  fairy:'29f156dfe61a39eaad52a6279f5a01e2609bb000'};
 const copyFixture=(folder,path,contents)=>{
   mkdirSync(dirname(join(folder,path)),{recursive:true});
   writeFileSync(join(folder,path),contents);
@@ -39,8 +43,9 @@ for(const path of sources) {
   } catch {continue;}
   copyFixture(buildRoot,path,contents);
 }
-if(fairyScenario&&!concealmentScenario) {
-  const rivalPaths=rival==='legacy'?baseSources:[...baseSources,
+if(fairyScenario&&!sameFairy) {
+  const rivalPaths=rival==='fairy'?[...baseSources,...fairyAssets.map(path=>'ai/fairy/'+path),'ai/fairy/concealment.ts']:
+    rival==='legacy'?baseSources:[...baseSources,
     ...fairyAssets.map(path=>'ai/stockfish/'+path.replace('fairy-schrodinger','stockfish-19-schrodinger'))];
   for(const path of rivalPaths) {
     const contents=execFileSync('git',['show',references[rival]+':src/'+path],{cwd:repo,maxBuffer:6_000_000});
@@ -63,7 +68,7 @@ writeFileSync(join(buildRoot,'replay.ts'),`
 import {AI_SEARCH_GRACE_MS,AI_SEARCH_TIME_BUDGET_MS,AI_WORKER_TRANSPORT_MS,workerFallbackReport,
   createGame,createBeliefs,toPublicState,updateBeliefs,applyMove,applyAiIntent,allLegalMoves,inCheck} from './game/engine';
 ${driver}
-${fairyScenario?`${concealmentScenario?`import {movementDisclosure} from './ai/fairy/concealment';
+${fairyScenario?`${sameFairy?`import {movementDisclosure} from './ai/fairy/concealment';
 const createRival=createBrowserAiWorker;`:`import {createBrowserAiWorker as createRival} from './rival/ai/browserWorker';`}
 import {toUci} from './ai/fairy/position';`:''}
 const loadGame=(fixture,number)=>{
@@ -78,7 +83,25 @@ const square=name=>({row:8-Number(name[1]),col:'abcdefgh'.indexOf(name[0])});
 const promotions={q:'queen',r:'rook',b:'bishop',n:'knight'};
 const intent=move=>({from:square(move),to:square(move.slice(2)),promotion:promotions[move.slice(4)]||move.slice(4)||undefined});
 const rand=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
-async function play(fixture,counter,limit,fullGame=false,backend,makeClient=createBrowserAiWorker) {
+const material={pawn:100,knight:320,bishop:330,rook:500,queen:900,king:0};
+function immediateReply(game) {
+  if(game.status==='over') return {win:false,loss:0};
+  let win=false, loss=0;
+  for(const reply of allLegalMoves(game,game.turn)) {
+    const next=applyMove(game,reply);
+    if(!next) continue;
+    win ||= next.winner===game.turn;
+    const victim=game.pieces.find(piece=>piece.id===next.lastMove?.capturedPieceId);
+    if(!victim) continue;
+    const attacker=next.pieces.find(piece=>piece.id===next.lastMove?.pieceId);
+    const target=reply.to;
+    const recapture=attacker&&next.status==='playing'&&allLegalMoves(next,next.turn)
+      .some(move=>move.to.row===target.row&&move.to.col===target.col);
+    loss=Math.max(loss,material[victim.power]-(recapture?material[attacker.power]:0));
+  }
+  return {win,loss};
+}
+async function play(fixture,counter,limit,fullGame=false,backend,makeClient=createBrowserAiWorker,profile) {
   const client=makeClient(),observer=fixture.observer;
   let game=fullGame?createGame(rand(counter)):loadGame(fixture,counter);
   let beliefs=createBeliefs(toPublicState(game,observer),observer);
@@ -97,22 +120,28 @@ async function play(fixture,counter,limit,fullGame=false,backend,makeClient=crea
           if('kind' in ready) throw Error(ready.message);
         }
         const start=performance.now();
-        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply,backend,counter);
+        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply,backend,counter,false,profile);
         if(!report) throw Error('missing response');
         tested=applyAiIntent(game,previous,report.finalCandidateScores.map(row=>row.move),beliefs);
         if(!tested) throw Error('no legal applied move at '+ply);
         const diagnostics=report.diagnostics;
+        const moveMs=performance.now()-start;
+        const reply=immediateReply(tested.next);
+        const fairy=diagnostics?.fairy;
+        const reserve=fairy?.alternatives?.some(item=>item.move===toUci(tested.next.lastMove));
         outputs.push({ply,source:report.source,termination:report.termination,checkpoint:diagnostics?.workerExecution?.checkpoint,
           error:diagnostics?.workerExecution?.failure,ready:diagnostics?.workerExecution?.ready,depth:report.completedDepth,
-          nodes:report.nodes,moveMs:performance.now()-start,engineMs:report.elapsedMs,
+          nodes:report.nodes,moveMs,engineMs:report.elapsedMs,
           beliefMs:report.stages?.belief,inferenceMs:diagnostics?.belief?.inferenceMs,
           threatMs:diagnostics?.belief?.threatMs,observed:diagnostics?.belief?.snapshot?.ply,
           heap:performance.memory?.usedJSHeapSize, fallback:tested.fallback,mechanism:tested.mechanism,
-          fairy:diagnostics?.fairy,stockfish:diagnostics?.stockfish,requested:backend,
+          fairy,stockfish:diagnostics?.stockfish,requested:backend,
+          used:tested.fallback?tested.mechanism:reserve?'fairy-safety-alternative':fairy?.used??'legacy',
+          intended:report.finalCandidateScores.map(row=>[row.move,!!applyMove(game,row.move)]),
+          applied:tested.next.lastMove,rejections:tested.rejections,budget:diagnostics?.configuredBudgetMs,
           missedImmediateWin:tested.next.winner!==observer&&
             allLegalMoves(game,observer).some(move=>applyMove(game,move)?.winner===observer),
-          allowedImmediateWin:tested.next.status==='playing'&&allLegalMoves(tested.next,tested.next.turn)
-            .some(move=>applyMove(tested.next,move)?.winner===tested.next.turn)});
+          allowedImmediateWin:reply.win,immediateMaterialLoss:reply.loss});
       }
       const human=fullGame&&game.turn!==observer;
       const legal=human?allLegalMoves(game,game.turn):undefined;
@@ -144,22 +173,26 @@ async function paired(settings) {
           if('kind' in ready) throw Error(ready.message);
         }
         const start=performance.now();
-        const report=await client.request(view,beliefs[side],start,true,seed*1000+outputs.length,requested,seed,settings.concealment&&own);
+        const report=await client.request(view,beliefs[side],start,true,seed*1000+outputs.length,requested,seed,settings.concealment&&own,own?settings.profile:undefined);
         if(!report) throw Error('Missing worker decision');
         const backend=report.diagnostics?.fairy??report.diagnostics?.stockfish;
         const duration=performance.now()-start;
         const answer=applyAiIntent(game,view,report.finalCandidateScores.map(item=>item.move),beliefs[side]);
         if(!answer) throw Error('Missing referee-approved move');
         const victory=new Set(allLegalMoves(game,side).filter(move=>applyMove(game,move)?.winner===side).map(toUci));
-        const used=answer.fallback?answer.mechanism:backend?.used??'legacy';
-        const allowedWin=answer.next.status==='playing'&&allLegalMoves(answer.next,answer.next.turn)
-          .some(move=>applyMove(answer.next,move)?.winner===answer.next.turn);
+        const alternative=backend?.alternatives?.find(item=>item.move===toUci(answer.next.lastMove));
+        const used=answer.fallback?answer.mechanism:alternative?'fairy-safety-alternative':backend?.used??'legacy';
+        const reply=immediateReply(answer.next);
         const disclosure=settings.concealment&&typeof movementDisclosure==='function'?
           movementDisclosure(toPublicState(game),side,Infinity)?.(toPublicState(answer.next)):undefined;
         outputs.push({side,requested,used,reason:backend?.reason,category:backend?.fallbackCategory,
           duration,depth:report.completedDepth,nodes:report.nodes,
-          sampled:backend?.sampled??report.sampledWorlds,searched:backend?.crossWorld,startupMs:backend?.startupMs,
-          missedWin:victory.size>0&&answer.next.winner!==side,allowedWin,disclosure,concealment:backend?.concealment,move:toUci(answer.next.lastMove),
+          sampled:backend?.sampled??report.sampledWorlds,distinct:backend?.distinct,searched:backend?.crossWorld,startupMs:backend?.startupMs,
+          rejections:answer.rejections?.length,analysisMs:backend?.analysisMs,coverage:backend?.candidateCoverage,
+          royalThreats:backend?.royalScreen?.candidates.reduce((sum,entry)=>sum+entry.threats.length,0),
+          probes:backend?.royalScreen?.probes,
+          missedWin:victory.size>0&&answer.next.winner!==side,allowedWin:reply.win,immediateMaterialLoss:reply.loss,
+          disclosure,concealment:backend?.concealment,move:toUci(answer.next.lastMove),
           workerFailure:report.diagnostics?.workerExecution?.failure});
         for(const observer of ['white','black']) {
           beliefs[observer]=updateBeliefs(beliefs[observer],toPublicState(game,observer),toPublicState(answer.next,observer));
@@ -177,6 +210,28 @@ async function paired(settings) {
 }`:''}
 window.runIncident=async (fixtures,scenario)=>{
   ${fairyScenario?`
+  if(scenario==='fairy-openings') {
+    const results=[];
+    for(const profile of fixtures.profiles) for(const seed of fixtures.seeds) for(const observer of ['white','black'])
+      results.push({...await play({observer},seed,1,true,'fairy',createBrowserAiWorker,profile),profile,seed});
+    return results;
+  }
+  if(scenario==='fairy-presets') {
+    const results=[];
+    for(const profile of fixtures.profiles) {
+      for(const [index,fixture] of fixtures.positions.entries()) {
+        const target={...fixture,decisions:fixture.decisions.filter(([ply])=>[2,15,30,48,65,88].includes(ply))};
+        results.push({...await play(target,index+1,4,false,'fairy',createBrowserAiWorker,profile),profile});
+      }
+    }
+    return results;
+  }
+  if(scenario==='fairy-rejection') {
+    const results=[];
+    for(const profile of fixtures.profiles) for(const seed of fixtures.seeds)
+      results.push({...await play(fixtures.position,seed,1,false,'fairy',createBrowserAiWorker,profile),profile,seed});
+    return results;
+  }
   if(scenario==='fairy-positions') {
     const output=[];
     for(const [index,fixture] of fixtures.entries()) {
@@ -291,15 +346,19 @@ try {
   if(Number(throttle)>1) await rpc('Emulation.setCPUThrottlingRate',{rate:Number(throttle)});
   await rpc('Page.navigate',{url});
   await waitFor(()=>evaluate('typeof window.runIncident === "function"'));
-  const input=fairyScenario&&scenario!=='fairy-positions'?{
+  const profiles=(process.env.FAIRY_PROFILES??'baseline,extra,expanded,proportional').split(',');
+  const input=scenario==='fairy-openings'?{profiles,seeds:(process.env.FAIRY_SEEDS??'29,137').split(',').map(Number)}:
+    scenario==='fairy-presets'?{positions:fixtures,profiles}:scenario==='fairy-rejection'?{position:rejectedOpening,
+    seeds:(process.env.FAIRY_SEEDS??'1,2,3,4,5,6,7,8,9,10,11,12').split(',').map(Number),
+    profiles:process.env.FAIRY_PROFILES?profiles:['baseline']}:fairyScenario&&scenario!=='fairy-positions'?{
     seeds:(process.env.FAIRY_SEEDS??(scenario==='fairy-smoke'?'411':'411,772')).split(',').map(Number),
     limit:Number(process.env.FAIRY_PLIES??(scenario==='fairy-smoke'?10:100)),
-    rival:concealmentScenario?'fairy':rival,concealment:concealmentScenario,smoke:scenario==='fairy-smoke',
+    rival:sameFairy?'fairy':rival,concealment:concealmentScenario,smoke:scenario==='fairy-smoke',profile:process.env.FAIRY_PROFILE,
   }:fixtures;
   const games=await evaluate(`window.runIncident(${JSON.stringify(input)},${JSON.stringify(scenario)})`,true);
   const variant=join(buildRoot,'ai','fairy','vendor','fairy-schrodinger.wasm');
   const fairyWasmSha256=fairyScenario?createHash('sha256').update(readFileSync(variant)).digest('hex'):undefined;
-  const record=JSON.stringify({ref,scenario,throttle,rivalRef:concealmentScenario?commit:fairyScenario?references[rival]:undefined,
+  const record=JSON.stringify({ref,scenario,throttle,rivalRef:sameFairy?commit:fairyScenario?references[rival]:undefined,
     fairyWasmSha256,network,errors,games});
   if(output) writeFileSync(output,record+'\n');
   else console.log(record);

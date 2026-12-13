@@ -95,6 +95,8 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
           }
           }
           if(diagnostic.fairy) extra.push(`backend ${JSON.stringify(diagnostic.fairy)}`);
+          if(diagnostic.refereeRejections?.length) extra.push(`referee rejected ${diagnostic.refereeRejections.map(({move,reason})=>
+            `${name(move.from)}→${name(move.to)}${move.promotion?`=${title(move.promotion)}`:''} (${reason})`).join(', ')}`);
           const build=diagnostic.workerBuild;
           extra.push(build?`worker build ${build.commit}/${build.worker} (engine ${build.engine})`:'worker build unobserved');
           extra.push(`budget configured/effective/grace/watchdog ${diagnostic.configuredBudgetMs??'—'}/${diagnostic.effectiveBudgetMs?.toFixed(1)??'—'}/${diagnostic.graceAllowanceMs?.toFixed(1)??'—'}/${diagnostic.watchdogMs??'—'} ms`);

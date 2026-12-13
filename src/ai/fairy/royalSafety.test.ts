@@ -1,0 +1,51 @@
+import {expect,it} from 'vitest';
+import {applyAiIntent,applyMove,createBeliefs,createGame,inspectPublicThreats,toPublicState,type GameState,type Power} from '../../game/engine';
+import {adaptWorld,fromUci,toUci} from './position';
+import {fairySafetyAlternatives,screenFairyRoots} from './royalSafety';
+import fixture from './royal-rejection-fixture.json';
+
+const opening=(powers:Record<string,string>)=>{
+  const game=createGame(()=>.25);
+  const pieces=game.pieces.map(piece=>({...piece,power:powers['abcdefgh'[piece.square.col]+(8-piece.square.row)] as Power}));
+  return applyMove({...game,pieces,initialPieces:pieces,positionCounts:undefined},fromUci('d2d4')!)!;
+};
+const actual=opening(fixture.powers);
+const worlds=fixture.recordedWorlds.map(world=>opening({...fixture.powers,...world}));
+const position=(state:GameState)=>{
+  const result=adaptWorld(state);
+  if('reason' in result) throw Error(result.reason);
+  return result;
+};
+
+it('reconstructs the exported root intersection and the real hidden rook rejection',()=>{
+  expect(worlds.every(world=>position(world).legal.has('f7f6'))).toBe(true);
+  expect(worlds.every(world=>!position(world).legal.has('f7e6'))).toBe(true);
+  const legal=worlds.map(world=>position(world).legal);
+  expect([...legal[0].keys()].filter(move=>legal.every(roots=>roots.has(move)))).toEqual(['f7f6']);
+  expect(applyMove(actual,fromUci('f7f6')!)).toBeNull();
+  expect(applyMove(actual,fromUci('f7e6')!)).not.toBeNull();
+  const view=toPublicState(actual,'black');
+  const beliefs=createBeliefs(view,'black');
+  const threats=inspectPublicThreats(view,beliefs,fromUci('f7f6')!);
+  expect(threats).toContainEqual(expect.objectContaining({
+    id:'white-pawn-5',power:'rook',royal:true,
+  }));
+  expect(threats).toContainEqual(expect.objectContaining({id:'white-pawn-5',power:'queen',royal:true}));
+  expect(view.pieces.filter(piece=>piece.side==='white').every(piece=>piece.power===undefined)).toBe(true);
+});
+
+it('retains the actual escape even when it is absent in every recorded representative board',()=>{
+  const view=toPublicState(actual,'black'), beliefs=createBeliefs(view,'black');
+  let seed=122;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+  const trials=worlds.map(state=>({state,position:position(state),occurrences:1}));
+  const screen=screenFairyRoots(view,beliefs,trials,performance.now()+1000,random);
+  expect(screen.roots.get('f7f6')?.risk).toBeGreaterThan(0);
+  expect(screen.roots.get('f7e6')?.coverage).toBe(0);
+  const alternatives=fairySafetyAlternatives(screen.roots,new Set(['f7f6']),screen.compare);
+  expect(alternatives).toContain('f7e6');
+  const choice=applyAiIntent(actual,view,['f7f6',...alternatives].map(uci=>fromUci(uci)!),beliefs)!;
+  expect(choice.fallback).toBe(false);
+  expect(toUci(choice.next.lastMove!)).toBe('f7e6');
+  expect(choice.rejections[0].reason).toBe('royal exposed to attack');
+});

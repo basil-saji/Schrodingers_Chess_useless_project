@@ -3,6 +3,7 @@ import { aiBuildIdentity } from './buildIdentity';
 import { AI_WORKER_PROTOCOL, failureDetails, workerClock, type WorkerCommand, type WorkerRequest, type WorkerResponse, type WorkerStage } from './workerProtocol';
 import {legacyBackend,fairyBackend} from './fairy/search';
 import {createUciEngine,fairyVersion} from './fairy/uci';
+import {fairyPreset} from './fairy/config';
 
 let posterior:BeliefPosterior={particles:[]};
 const engine=createUciEngine();
@@ -26,12 +27,13 @@ async function searchTurn(request:WorkerRequest) {
     if(request.backend==='fairy'&&request.game!==undefined&&(preparedGame!==request.game||engine.startupMs===undefined))
       throw new Error('Fairy decision arrived without a ready engine for this game');
     const requested=request.softDeadline-received;
-    const timeBudgetMs=Number.isFinite(requested)?Math.max(1,Math.min(AI_SEARCH_TIME_BUDGET_MS,requested)):AI_SEARCH_TIME_BUDGET_MS;
+    const configured=request.backend==='fairy'?fairyPreset(request.fairyPreset).budgetMs:AI_SEARCH_TIME_BUDGET_MS;
+    const timeBudgetMs=Number.isFinite(requested)?Math.max(1,Math.min(configured,requested)):configured;
     let seed=request.seed;
     const random=seed===undefined?undefined:()=>((seed=(Math.imul(seed!,1664525)+1013904223)>>>0)/2**32);
     const search=request.backend==='fairy'?derived:legacyBackend;
     const report=await search(request.publicState,request.beliefs,{
-      diagnostics:request.diagnostics,timeBudgetMs,posterior,random,cancelled:()=>turn.cancelled,concealment:request.concealment,
+      diagnostics:request.diagnostics,timeBudgetMs,posterior,random,cancelled:()=>turn.cancelled,concealment:request.concealment,fairyPreset:request.fairyPreset,
       progress(next,checkpoint) {
         if(turn.cancelled) return;
         stage=next;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
@@ -7,7 +7,9 @@ import { MatchMoveTable, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
 import { BeliefInspector } from './BeliefInspector';
-import { AI_WATCHDOG_MS, createBrowserAiWorker } from '../ai/browserWorker';
+import { createBrowserAiWorker, watchdogFor } from '../ai/browserWorker';
+import {fairyPreset} from '../ai/fairy/config';
+import {toUci} from '../ai/fairy/position';
 import type {BackendName} from '../ai/fairy/search';
 
 const files = 'abcdefgh';
@@ -148,15 +150,19 @@ export function App() {
         ?'BUDGET_FALLBACK':analysis.source==='PROVEN_MATE'&&!sameProof?'TACTICAL_SHORTCUT':analysis.source;
       const elapsedMs=performance.now()-started;
       const transport=analysis.transport&&{...analysis.transport,apply:applyMs,preparation:preparationMs};
-      const appliedBackend:BackendName|'tactical-fallback'|'legal-fallback'=accepted.fallback
+      const alternative=analysis.diagnostics?.fairy?.alternatives?.find(item=>item.move===toUci(move));
+      const appliedBackend:NonNullable<AiSearchReport['diagnostics']>['appliedBackend']=accepted.fallback
         ? (accepted.mechanism==='tactical'?'tactical-fallback':'legal-fallback')
-        : analysis.diagnostics?.fairy?.used??'legacy';
+        : alternative?'fairy-safety-alternative' as const:analysis.diagnostics?.fairy?.used??'legacy';
+      const configuredBudgetMs=analysis.diagnostics?.configuredBudgetMs??fairyPreset().budgetMs;
       const diagnostics={...analysis.diagnostics,requestedBackend:backend,appliedBackend,
-        configuredBudgetMs:AI_SEARCH_TIME_BUDGET_MS,
-        watchdogMs:AI_WATCHDOG_MS,
+        refereeRejections:accepted.rejections,
+        configuredBudgetMs,
+        watchdogMs:analysis.diagnostics?.watchdogMs??watchdogFor(configuredBudgetMs),
         decisionPath:accepted.fallback ? accepted.mechanism==='tactical' ? 'tactical-fallback' as const : 'legal-fallback' as const
+          : alternative?'safety-alternative' as const
           : analysis.diagnostics?.workerExecution?.checkpoint ? 'degraded-search' as const : 'search' as const};
-      setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,diagnostics,softOverrunMs:Math.max(0,elapsedMs-AI_SEARCH_TIME_BUDGET_MS),
+      setTelemetry(items=>[...items,{...analysis,elapsedMs,transport,diagnostics,softOverrunMs:Math.max(0,elapsedMs-configuredBudgetMs),
         selectedMove:move,ply,explanation,source,matePlies:sameProof,
         proofScope:sameProof?analysis.proofScope:undefined,perWorldRootScores:matched?.perWorld??[],finalCandidateScores:matched?[matched]:[],
         termination:accepted.fallback&&source==='BUDGET_FALLBACK'
@@ -246,6 +252,7 @@ export function App() {
             lastDecision.diagnostics?.decisionPath==='legal-fallback'
               ? `Referee · emergency move${lastDecision.termination?` · ${lastDecision.termination}`:''}`:
             lastDecision.hardFailure?'AI worker interrupted · emergency move':
+            lastDecision.diagnostics?.decisionPath==='safety-alternative'?'Fairy-Stockfish · royal-safety alternative':
             lastSearch?.used==='fairy'?'Fairy-Stockfish':
             lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}
         </p>}

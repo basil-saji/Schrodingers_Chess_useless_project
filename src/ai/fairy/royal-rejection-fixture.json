@@ -1,0 +1,102 @@
+{
+  "observer": "black",
+  "powers": {
+    "a8": "pawn",
+    "b8": "rook",
+    "c8": "knight",
+    "d8": "rook",
+    "e8": "pawn",
+    "f8": "pawn",
+    "g8": "pawn",
+    "h8": "queen",
+    "a7": "pawn",
+    "b7": "pawn",
+    "c7": "bishop",
+    "d7": "knight",
+    "e7": "bishop",
+    "f7": "king",
+    "g7": "pawn",
+    "h7": "pawn",
+    "a2": "rook",
+    "b2": "bishop",
+    "c2": "bishop",
+    "d2": "pawn",
+    "e2": "pawn",
+    "f2": "rook",
+    "g2": "knight",
+    "h2": "pawn",
+    "a1": "pawn",
+    "b1": "pawn",
+    "c1": "queen",
+    "d1": "pawn",
+    "e1": "knight",
+    "f1": "pawn",
+    "g1": "pawn",
+    "h1": "king"
+  },
+  "moves": [
+    "d2d4",
+    "f7e6"
+  ],
+  "decisions": [
+    [
+      2
+    ]
+  ],
+  "recordedWorlds": [
+    {
+      "a1": "knight",
+      "b1": "pawn",
+      "c1": "pawn",
+      "d1": "rook",
+      "e1": "king",
+      "f1": "pawn",
+      "g1": "rook",
+      "h1": "knight",
+      "a2": "bishop",
+      "b2": "bishop",
+      "c2": "pawn",
+      "d2": "pawn",
+      "e2": "pawn",
+      "f2": "pawn",
+      "g2": "pawn",
+      "h2": "queen"
+    },
+    {
+      "a1": "pawn",
+      "b1": "rook",
+      "c1": "pawn",
+      "d1": "king",
+      "e1": "knight",
+      "f1": "bishop",
+      "g1": "pawn",
+      "h1": "pawn",
+      "a2": "queen",
+      "b2": "rook",
+      "c2": "pawn",
+      "d2": "pawn",
+      "e2": "knight",
+      "f2": "pawn",
+      "g2": "pawn",
+      "h2": "bishop"
+    },
+    {
+      "a1": "knight",
+      "b1": "rook",
+      "c1": "pawn",
+      "d1": "pawn",
+      "e1": "pawn",
+      "f1": "pawn",
+      "g1": "rook",
+      "h1": "pawn",
+      "a2": "bishop",
+      "b2": "knight",
+      "c2": "king",
+      "d2": "pawn",
+      "e2": "bishop",
+      "f2": "pawn",
+      "g2": "queen",
+      "h2": "pawn"
+    }
+  ]
+}

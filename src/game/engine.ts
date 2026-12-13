@@ -411,14 +411,20 @@ export function toPlayerSessionView(state:GameState,side:Side) {
 
 /** Deterministic public fallback order. Only the rules engine tests these intents. */
 export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly Move[],beliefs?:BeliefState) {
+  const rejections:{move:Move;reason:string}[]=[];
   for(const move of ranked) {
     const next=applyMove(state,move);
-    if(next) return {next,fallback:false,mechanism:'engine' as const};
+    if(next) return {next,fallback:false,mechanism:'engine' as const,rejections};
+    const mover=at(state,move.from);
+    const reason=!mover||mover.side!==state.turn?'wrong mover':
+      !pseudo(state,mover).some(to=>same(to,move.to))?'movement or castling constraints':
+      !keepsKingSafe(state,mover,move.to)?'royal exposed to attack':'invalid promotion or transition';
+    rejections.push({move,reason});
   }
   if(beliefs) {
     for(const move of emergencyAiIntents(view,beliefs)) {
       const next=applyMove(state,move);
-      if(next) return {next,fallback:true,mechanism:'tactical' as const};
+      if(next) return {next,fallback:true,mechanism:'tactical' as const,rejections};
     }
   }
   // Only the controller checks ground-truth legality of these public geometries.
@@ -434,10 +440,16 @@ export function applyAiIntent(state:GameState,view:PublicState,ranked:readonly M
     }
     for(const to of goals.sort((a,b)=>squareIndex(a)-squareIndex(b))) {
       const next=applyMove(state,{from:piece.square,to});
-      if(next) return {next,fallback:true,mechanism:'legal' as const};
+      if(next) return {next,fallback:true,mechanism:'legal' as const,rejections};
     }
   }
   return null;
+}
+
+export function publicRoyalIntents(view:PublicState) {
+  const board=worldFromPublic(view), king=royal(board,view.turn);
+  return king?steps.map(delta=>({row:king.square.row+delta.row,col:king.square.col+delta.col}))
+    .filter(to=>inside(to)&&at(board,to)?.side!==view.turn).map(to=>({from:king.square,to})):[];
 }
 
 /** Public-only emergency ordering. No joint solver or recursive search is required. */
@@ -1878,8 +1890,9 @@ export type AiSearchReport = {
 export type AiDecisionDiagnostics = {
   fairy?:FairyRun;
   requestedBackend?:BackendName;
-  appliedBackend?:BackendName|'tactical-fallback'|'legal-fallback';
+  appliedBackend?:BackendName|'fairy-safety-alternative'|'tactical-fallback'|'legal-fallback';
   configuredBudgetMs?:number; effectiveBudgetMs?:number; graceAllowanceMs?:number;
+  refereeRejections?:{move:Move;reason:string}[];
   watchdogMs?:number; workerBuild?:{commit:string;engine:string;worker:string};
   ambiguousPieces?:number; eligibleRoots?:number;
   excludedRoots?:{incomplete:number;legalityCoverage:number;mateRisk:number};
@@ -1887,11 +1900,11 @@ export type AiDecisionDiagnostics = {
   usablePartialDepth?:number;
   workerExecution?:{stage:WorkerStage; failure?:WorkerFailure; ready:boolean; runtime:string; recovered:boolean; checkpoint:boolean};
   fairyReady?:import('../ai/workerProtocol').FairyReady;
-  decisionPath?:'search'|'degraded-search'|'tactical-fallback'|'legal-fallback';
+  decisionPath?:'search'|'degraded-search'|'safety-alternative'|'tactical-fallback'|'legal-fallback';
   diagnosticsError?:string;
   belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; threatMs:number; selectedRisk?:BeliefRisk} & BeliefWork;
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean;
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean; fairyPreset?:import('../ai/fairy/config').FairyPreset;
   experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode;
   progress?:(stage:WorkerStage,checkpoint?:AiSearchReport)=>void };
 

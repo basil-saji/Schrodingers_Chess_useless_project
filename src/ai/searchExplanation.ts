@@ -1,4 +1,5 @@
 import { moveKey, type AiSearchReport, type Move } from '../game/engine';
+import {toUci} from './fairy/position';
 
 export const SEARCH_EXPLANATIONS_ENABLED = true;
 
@@ -8,7 +9,10 @@ export function explainAiMove(report:AiSearchReport, move:Move, ply:number, fall
   mechanism?:'engine'|'tactical'|'legal'):SearchExplanation {
   const derived=report.diagnostics?.fairy;
   if (!fallback&&derived?.used==='fairy') {
-    return {ply,move,reason:`Compared Fairy-Stockfish root scores across ${derived.crossWorld} distinct representative positions. The referee accepted the move.`};
+    const alternative=derived.alternatives?.find(item=>item.move===toUci(move));
+    return {ply,move,reason:alternative
+      ? `Earlier Fairy-Stockfish candidates failed referee validation. The referee accepted a safety alternative supported by ${alternative.source}.`
+      : `Fairy-Stockfish evaluated this candidate in the representative positions where it was legal. The referee accepted the move.`};
   }
   const index=report.finalCandidateScores.findIndex(candidate=>moveKey(candidate.move)===moveKey(move));
   const evidence=report.finalCandidateScores[index]?.evidence;

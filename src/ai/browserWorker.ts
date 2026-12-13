@@ -5,8 +5,10 @@ import {AI_WORKER_PROTOCOL, failureDetails, workerClock, type FairyReady, type W
   type WorkerResponse, type WorkerStage} from './workerProtocol';
 import workerAsset from './ai.worker?worker&url';
 import type {BackendName} from './fairy/search';
+import {fairyPreset, type FairyPreset} from './fairy/config';
 
 export const AI_WATCHDOG_MS = AI_SEARCH_TIME_BUDGET_MS + AI_SEARCH_GRACE_MS + AI_WORKER_TRANSPORT_MS;
+export const watchdogFor=(budgetMs:number)=>budgetMs+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS;
 
 const validReport = (report: AiSearchReport | undefined): report is AiSearchReport =>
   !!report && Number.isFinite(report.elapsedMs) && Number.isInteger(report.completedDepth) && report.completedDepth>=0 &&
@@ -123,15 +125,17 @@ export function createBrowserAiWorker() {
   }
 
   function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true,
-    seed?:number, backend?:BackendName, game?:number, concealment=false) {
+    seed?:number, backend?:BackendName, game?:number, concealment=false, profile?:FairyPreset) {
     return new Promise<AiSearchReport|null>(resolve => {
       if (cancel) { resolve(null); return; }
       const requestId = ++id;
       const sentFrom = workerClock();
       const absoluteStart = sentFrom - (performance.now() - started);
-      const hardDeadline = started + AI_WATCHDOG_MS;
-      const absoluteHardDeadline = absoluteStart + AI_WATCHDOG_MS;
-      const softDeadline = absoluteStart + AI_SEARCH_TIME_BUDGET_MS;
+      const budgetMs=backend==='fairy'?fairyPreset(profile).budgetMs:AI_SEARCH_TIME_BUDGET_MS;
+      const watchdogMs=watchdogFor(budgetMs);
+      const hardDeadline = started + watchdogMs;
+      const absoluteHardDeadline = absoluteStart + watchdogMs;
+      const softDeadline = absoluteStart + budgetMs;
       const recovered = startupFailures > 0;
       const fairyReady=fairy;
       let stage:WorkerStage = ready ? 'request' : 'startup';
@@ -176,7 +180,7 @@ export function createBrowserAiWorker() {
         if (!report) { resolve(null); return; }
         if(report.diagnostics?.fairy?.used==='legacy' && ['engine','budget','initialization'].includes(report.diagnostics.fairy.fallbackCategory??'')) fairy=undefined;
         const clocks = report.workerClocks;
-        resolve({...report, diagnostics:{...report.diagnostics,fairyReady,
+        resolve({...report, diagnostics:{...report.diagnostics,fairyReady,configuredBudgetMs:budgetMs,watchdogMs,
           workerBuild:report.diagnostics?.workerBuild ?? workerReady?.build,
           workerExecution:report.diagnostics?.workerExecution ?? {stage:'response',ready:!!workerReady,runtime,recovered,checkpoint:false}},
           transport:{startup:stage === 'startup' || !workerReady || workerReady.at < sentFrom ? undefined : workerReady.at-sentFrom,
@@ -246,7 +250,7 @@ export function createBrowserAiWorker() {
       active.addEventListener('message',onMessage);
       try {
         const postStarted = performance.now();
-        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend,game,concealment};
+        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend,game,concealment,fairyPreset:profile};
         active.postMessage(message);
         postedMs = performance.now() - postStarted;
       } catch (error) {
