@@ -22,7 +22,9 @@ const sources=['game/engine.ts','ai/ai.worker.ts','ai/buildIdentity.ts','ai/beli
 const baseSources=[...sources];
 const fairyAssets=['position.ts','search.ts','uci.ts','vendor/fairy-schrodinger.js','vendor/fairy-schrodinger.wasm'];
 sources.push(...fairyAssets.map(path=>'ai/fairy/'+path));
+sources.push('ai/fairy/concealment.ts');
 const fairyScenario=scenario.startsWith('fairy-');
+const concealmentScenario=scenario==='fairy-concealment';
 const rival=process.env.FAIRY_RIVAL==='stockfish19'?'stockfish19':'legacy';
 const references={legacy:'85185358b1d2fa5a836386ee904d09e3d4bfb1b2',stockfish19:'0cc16140bd3815fecc7345fb7b134b5c70998f65'};
 const copyFixture=(folder,path,contents)=>{
@@ -37,7 +39,7 @@ for(const path of sources) {
   } catch {continue;}
   copyFixture(buildRoot,path,contents);
 }
-if(fairyScenario) {
+if(fairyScenario&&!concealmentScenario) {
   const rivalPaths=rival==='legacy'?baseSources:[...baseSources,
     ...fairyAssets.map(path=>'ai/stockfish/'+path.replace('fairy-schrodinger','stockfish-19-schrodinger'))];
   for(const path of rivalPaths) {
@@ -61,7 +63,8 @@ writeFileSync(join(buildRoot,'replay.ts'),`
 import {AI_SEARCH_GRACE_MS,AI_SEARCH_TIME_BUDGET_MS,AI_WORKER_TRANSPORT_MS,workerFallbackReport,
   createGame,createBeliefs,toPublicState,updateBeliefs,applyMove,applyAiIntent,allLegalMoves,inCheck} from './game/engine';
 ${driver}
-${fairyScenario?`import {createBrowserAiWorker as createRival} from './rival/ai/browserWorker';
+${fairyScenario?`${concealmentScenario?`import {movementDisclosure} from './ai/fairy/concealment';
+const createRival=createBrowserAiWorker;`:`import {createBrowserAiWorker as createRival} from './rival/ai/browserWorker';`}
 import {toUci} from './ai/fairy/position';`:''}
 const loadGame=(fixture,number)=>{
   const base=createGame(()=>.25);
@@ -89,8 +92,12 @@ async function play(fixture,counter,limit,fullGame=false,backend,makeClient=crea
       if(game.turn===observer&&(fullGame||decisions.has(ply))) {
         if(outputs.length>=limit) break;
         if(previous.pieces.some(piece=>piece.side!==observer&&piece.power!==undefined)) throw Error('hidden input');
+        if(backend==='fairy'&&client.prepareFairy) {
+          const ready=await client.prepareFairy(counter);
+          if('kind' in ready) throw Error(ready.message);
+        }
         const start=performance.now();
-        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply,backend);
+        const report=await client.request(previous,beliefs,start,true,100000+counter*1000+ply,backend,counter);
         if(!report) throw Error('missing response');
         tested=applyAiIntent(game,previous,report.finalCandidateScores.map(row=>row.move),beliefs);
         if(!tested) throw Error('no legal applied move at '+ply);
@@ -132,18 +139,27 @@ async function paired(settings) {
         if(view.pieces.some(piece=>piece.side!==side&&piece.power!==undefined)) throw Error('Hidden power in search view');
         const client=own?clients.fairy:clients.rival;
         const requested=own?'fairy':settings.rival;
+        if(requested==='fairy'&&client.prepareFairy) {
+          const ready=await client.prepareFairy(seed);
+          if('kind' in ready) throw Error(ready.message);
+        }
         const start=performance.now();
-        const report=await client.request(view,beliefs[side],start,true,seed*1000+outputs.length,requested);
+        const report=await client.request(view,beliefs[side],start,true,seed*1000+outputs.length,requested,seed,settings.concealment&&own);
         if(!report) throw Error('Missing worker decision');
         const backend=report.diagnostics?.fairy??report.diagnostics?.stockfish;
+        const duration=performance.now()-start;
         const answer=applyAiIntent(game,view,report.finalCandidateScores.map(item=>item.move),beliefs[side]);
         if(!answer) throw Error('Missing referee-approved move');
         const victory=new Set(allLegalMoves(game,side).filter(move=>applyMove(game,move)?.winner===side).map(toUci));
         const used=answer.fallback?answer.mechanism:backend?.used??'legacy';
+        const allowedWin=answer.next.status==='playing'&&allLegalMoves(answer.next,answer.next.turn)
+          .some(move=>applyMove(answer.next,move)?.winner===answer.next.turn);
+        const disclosure=settings.concealment&&typeof movementDisclosure==='function'?
+          movementDisclosure(toPublicState(game),side,Infinity)?.(toPublicState(answer.next)):undefined;
         outputs.push({side,requested,used,reason:backend?.reason,category:backend?.fallbackCategory,
-          duration:performance.now()-start,depth:report.completedDepth,nodes:report.nodes,
+          duration,depth:report.completedDepth,nodes:report.nodes,
           sampled:backend?.sampled??report.sampledWorlds,searched:backend?.crossWorld,startupMs:backend?.startupMs,
-          missedWin:victory.size>0&&answer.next.winner!==side,move:toUci(answer.next.lastMove),
+          missedWin:victory.size>0&&answer.next.winner!==side,allowedWin,disclosure,concealment:backend?.concealment,move:toUci(answer.next.lastMove),
           workerFailure:report.diagnostics?.workerExecution?.failure});
         for(const observer of ['white','black']) {
           beliefs[observer]=updateBeliefs(beliefs[observer],toPublicState(game,observer),toPublicState(answer.next,observer));
@@ -277,12 +293,13 @@ try {
   await waitFor(()=>evaluate('typeof window.runIncident === "function"'));
   const input=fairyScenario&&scenario!=='fairy-positions'?{
     seeds:(process.env.FAIRY_SEEDS??(scenario==='fairy-smoke'?'411':'411,772')).split(',').map(Number),
-    limit:Number(process.env.FAIRY_PLIES??(scenario==='fairy-smoke'?10:100)),rival,smoke:scenario==='fairy-smoke',
+    limit:Number(process.env.FAIRY_PLIES??(scenario==='fairy-smoke'?10:100)),
+    rival:concealmentScenario?'fairy':rival,concealment:concealmentScenario,smoke:scenario==='fairy-smoke',
   }:fixtures;
   const games=await evaluate(`window.runIncident(${JSON.stringify(input)},${JSON.stringify(scenario)})`,true);
   const variant=join(buildRoot,'ai','fairy','vendor','fairy-schrodinger.wasm');
   const fairyWasmSha256=fairyScenario?createHash('sha256').update(readFileSync(variant)).digest('hex'):undefined;
-  const record=JSON.stringify({ref,scenario,throttle,rivalRef:fairyScenario?references[rival]:undefined,
+  const record=JSON.stringify({ref,scenario,throttle,rivalRef:concealmentScenario?commit:fairyScenario?references[rival]:undefined,
     fairyWasmSha256,network,errors,games});
   if(output) writeFileSync(output,record+'\n');
   else console.log(record);

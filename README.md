@@ -5,7 +5,7 @@ Project Link : https://useless-chess.vercel.app/
 
 ## Schrödinger's Chess — Fairy-Stockfish
 
-On the independent `single-fair` branch, choose **Fairy-Stockfish (experimental)** for the handcrafted variant engine. The client-side engine searches up to three possible boards from the AI's beliefs and the TypeScript referee validates each move. Legacy remains the default.
+On the independent `single-fair` branch, Singleplayer uses **Fairy-Stockfish** with handcrafted variant evaluation. The app prepares the client-side engine on the landing page, and the first decision starts its full budget once Fairy is ready. Fairy searches up to three possible boards from the AI's beliefs, and the TypeScript referee validates each move. Legacy remains available for recovery and benchmarking. The concealment experiment is opt-in through `VITE_FAIRY_CONCEALMENT=1`.
 
 The [Fairy-Stockfish engine notes](src/ai/fairy/README.md) cover the variant rules, pinned upstream, WebAssembly rebuild, license, and test results.
 

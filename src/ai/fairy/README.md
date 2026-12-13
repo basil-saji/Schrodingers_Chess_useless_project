@@ -1,6 +1,6 @@
 # Schrödinger's Chess — Fairy-Stockfish
 
-`single-fair` is an independent experimental branch from `single` at `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. Run `npm ci` and `npm run dev` from the repository root. Choose **Fairy-Stockfish (experimental)** in the singleplayer menu. Legacy is the default. Both use the same TypeScript referee.
+`single-fair` is an independent experimental branch from `single` at `85185358b1d2fa5a836386ee904d09e3d4bfb1b2`. Run `npm ci` and `npm run dev` from the repository root. Singleplayer uses Fairy-Stockfish by default. Legacy remains available for recovery and benchmark runs. Both use the same TypeScript referee.
 
 ## Rules and evaluation
 
@@ -14,7 +14,13 @@ The official WASM port is pinned to `718ebc6801702408f6650598cc52bcf87946696c`. 
 
 The existing memory, joint posterior and sampled-world generator run in the AI worker. The adapter uses resolved movement powers from each hypothetical world and reconstructs the reversible suffix for repetition. It sends no referee secrets to Fairy-Stockfish. The scheduler uses up to three representative worlds, discovers common candidates with MultiPV, and evaluates them with constrained root searches in each distinct world. Duplicate samples retain their probability mass, and the decision uses the weighted scores and downside risk. The referee applies a legal ranked intent at the end.
 
-The 1,800 ms allowance includes sampling, UCI initialization, discovery, evaluation and the bounded Legacy recovery reserve. The worker drains each command response before starting another. Single-threaded search stops at its engine time allocation. An unresponsive worker is retired and its results cannot settle a later command. Debug exports distinguish search coverage, actual backend, and failure category. The PWA caches a matching content-hashed loader and WASM pair for offline startup.
+The landing page prewarms Fairy. The worker signals Fairy readiness after it verifies the WASM build identity, loads the Schrödinger variant, disables NNUE and receives UCI `readyok`. Play can start while preparation runs. The first AI decision starts its 1,800 ms clock after readiness and includes sampling, discovery, evaluation and bounded recovery. One failed preparation is retried. The match displays its preparation status and identifies emergency decisions.
+
+Rematches keep the WASM instance and clear the UCI game state and sampled posterior before searching. Cancelling a turn invalidates its request while any native timed command finishes. The worker drains `bestmove` before issuing another search and retires unresponsive sessions. Single-threaded native search uses `movetime` and reserves transport time within each allocation. Debug exports record Fairy readiness, recovery, effective budget, search coverage, requested and applied engine, and fallback reason. The PWA caches a matching content-hashed loader and WASM pair for offline startup.
+
+### Concealment experiment
+
+The experiment defaults to off. Set `VITE_FAIRY_CONCEALMENT=1` for an opt-in development or production build. It counts the consistent original power assignments before and after a candidate's public movement, using the same geometry and inventory constraints as inference. The log ratio estimates revealed bits from public movement and special-move evidence. It omits check evidence and the opponent's private observations. It uses up to 16 ms of the existing budget and can reorder only close centipawn candidates that remain within 15 cp of the baseline in each sampled world. Checked positions, mate scores and shallow searches keep the original order. Enabled exports record the baseline, estimated disclosure, change and elapsed time.
 
 ## Build and test
 
@@ -43,9 +49,30 @@ FAIRY_RIVAL=legacy node ai/replayWorkerIncident.mjs working fairy-positions
 FAIRY_RIVAL=stockfish19 node ai/replayWorkerIncident.mjs working fairy-positions
 FAIRY_SEEDS=411 FAIRY_RIVAL=legacy node ai/replayWorkerIncident.mjs working fairy-match 1 /tmp/vs-legacy.json
 FAIRY_SEEDS=411 FAIRY_RIVAL=stockfish19 node ai/replayWorkerIncident.mjs working fairy-match 1 /tmp/vs-stockfish19.json
+FAIRY_SEEDS=411 FAIRY_PLIES=140 node ai/replayWorkerIncident.mjs working fairy-concealment 1 /tmp/concealment.json
 ```
 
+After `npm run build`, run the production UI smoke test from `src` with `node ai/fairy/browserSmoke.mjs ../dist normal`. Run it again with `slow`, `offline` and `recovery` for throttled cold WASM startup, offline PWA reload and an injected worker load failure.
+
 ## Measured results
+
+### Lifecycle and concealment
+
+The previous production build reproduced the first-turn failure in Edge with 4× CPU throttling and a 1.6 s WASM response delay. It exported `Fairy-Stockfish initialization pending`, zero searched worlds, and an applied Legacy move. The revised build completed and applied Fairy's first decision in 12/12 seeded games across normal, throttled, offline and injected worker-load failure runs. That includes both AI colors, a rematch during an active turn, and returning through the landing page. Effective search budgets were 1,778–1,799 ms. The throttled test measured 2.53 s WASM readiness. Offline and normal games reused one worker, and injected recovery used exactly two workers. The controller kept the referee powers out of worker requests. A separate unseeded investigation reached Fairy cross-world search but required a referee fallback when no ranked intent was legal in the actual hidden position. Physical mobile performance remains unverified.
+
+The concealment comparison used seed 411 and swapped colors. The game with concealment as Black ended in a checkmate win at 58 plies. The game with concealment as White reached the 140-ply cap and was recorded as incomplete. Both settings search the same way unless the disclosure test changes candidate order.
+
+| Measurement | Concealment on | Concealment off |
+| --- | ---: | ---: |
+| Fairy decisions | 99/99 | 99/99 |
+| Budget, initialization or worker failures | 0 | 0 |
+| Missed immediate wins / allowed immediate winning replies | 0 / 0 | 0 / 1 |
+| Mean bits disclosed per move, movement model | 0.441 | 0.494 |
+| Median / p95 decision time | 1,432 / 1,451 ms | 1,431 / 1,450 ms |
+
+Concealment estimated disclosure for 11 baseline moves and changed zero choices. The longest measurement took 9.5 ms. The games provide no evidence that enabling the experiment improves play.
+
+### Original variant and engine comparisons
 
 - The native and WASM rule suites each passed 1,000 playable White openings, 988 ensuing Black decisions, and 100 fixed-depth resolved games. Seven additional seeded arrangements had no legal opening move according to the referee. The WASM batch checked 6,312 legal plies, including 5,885 Fairy-Stockfish searches, and ended with 91 checkmates, five royal captures, and four threefold draws.
 - The production Edge PWA loaded the 1,419,752-byte asset after an update and completed a genuine three-world decision with the network and test server disabled. The debug export contained the selected backend and search scores. Belief memory persisted across turns and the inspected worker inputs kept opponent movement powers hidden.

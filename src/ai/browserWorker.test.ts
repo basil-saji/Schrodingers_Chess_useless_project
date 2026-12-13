@@ -59,6 +59,51 @@ describe('browser AI worker protocol',()=>{
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
+  it('waits for actual UCI readiness and reuses the worker after cancelling a game',async()=>{
+    const client=createBrowserAiWorker();
+    const warming=client.prepareFairy();
+    const worker=FakeWorker.instances[0];
+    worker.ready();
+    const playing=client.prepareFairy(1);
+    await vi.advanceTimersByTimeAsync(AI_WATCHDOG_MS+500);
+    expect(worker.requests).toHaveLength(1);
+    const prepared=(token:number,game:number)=>worker.respond({type:'fairy-ready',token,
+      ready:{game,version:'Fairy-Stockfish test',startupMs:2400,preparationMs:2400}});
+    prepared(1,0);
+    expect(await warming).toMatchObject({game:0});
+    prepared(2,1);
+    expect(await playing).toMatchObject({game:1});
+    const first=client.request(view,beliefs,performance.now(),true,undefined,'fairy',1);
+    client.cancelTurn();
+    expect(await first).toBeNull();
+    expect(worker.requests.at(-1)).toMatchObject({type:'cancel',id:1});
+    const rematch=client.prepareFairy(2);
+    prepared(3,2);
+    expect(await rematch).toMatchObject({game:2});
+    const second=client.request(view,beliefs,performance.now(),true,undefined,'fairy',2);
+    worker.respond({type:'result',id:1,report:{...report,completedDepth:5}});
+    worker.respond({type:'result',id:2,report});
+    expect((await second)?.diagnostics?.fairyReady?.game).toBe(2);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    client.reset();
+  });
+
+  it('bounds failed Fairy preparation to two workers for the game',async()=>{
+    const client=createBrowserAiWorker();
+    const pending=client.prepareFairy(1);
+    for(let attempt=0;attempt<2;attempt++){
+      FakeWorker.instances[attempt].dispatchEvent(new ErrorEvent('error',{message:'Could not load Fairy'}));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(await pending).toMatchObject({kind:'worker-load',message:'Could not load Fairy'});
+    expect(await client.prepareFairy(1)).toMatchObject({kind:'worker-load'});
+    expect(FakeWorker.instances).toHaveLength(2);
+    const rematch=client.prepareFairy(2);
+    expect(FakeWorker.instances).toHaveLength(3);
+    client.reset();
+    expect(await rematch).toMatchObject({kind:'cancelled'});
+  });
+
   it('stops recreating failed workers and resets the circuit for a rematch',async()=>{
     const client=createBrowserAiWorker();
     for(let index=0;index<2;index++){

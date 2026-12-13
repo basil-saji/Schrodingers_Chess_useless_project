@@ -1,17 +1,23 @@
 import type {AiSearchReport, BeliefState, PublicState} from '../game/engine';
 import type {BackendName} from './fairy/search';
 
-export const AI_WORKER_PROTOCOL = 2;
+export const AI_WORKER_PROTOCOL = 3;
 export const workerClock = () => (Number.isFinite(performance.timeOrigin)
   ? performance.timeOrigin : Date.now() - performance.now()) + performance.now();
 export type WorkerBuild = {commit:string; engine:string; worker:string};
 export type WorkerStage = 'startup'|'request'|'belief'|'generation'|'screening'|'search'|'finalizing'|'response';
 export type WorkerFailure = {kind:string; stage:WorkerStage; message:string; name?:string; stack?:string; asset?:string};
 export type WorkerRequest = {
-  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number; backend?:BackendName;
+  id:number; publicState:PublicState; beliefs:BeliefState; softDeadline:number; diagnostics:boolean; seed?:number; backend?:BackendName; game?:number; concealment?:boolean;
 };
+export type WorkerCommand = WorkerRequest
+  | {type:'prepare-fairy'; token:number; game:number}
+  | {type:'cancel'; id:number};
+export type FairyReady = {game:number; version:string; startupMs:number; preparationMs:number; recoveredFrom?:WorkerFailure};
 export type WorkerResponse =
   | {type:'ready'; protocol:number; build:WorkerBuild; at:number}
+  | {type:'fairy-ready'; token:number; ready:FairyReady}
+  | {type:'fairy-prepare-failure'; token:number; failure:WorkerFailure}
   | {type:'progress'; id:number; stage:WorkerStage; report?:AiSearchReport; at:number}
   | {type:'result'; id:number; report:AiSearchReport}
   | {type:'failure'; id:number; failure:WorkerFailure};

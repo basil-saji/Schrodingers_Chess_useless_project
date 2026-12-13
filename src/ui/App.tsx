@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
+import { AI_SEARCH_TIME_BUDGET_MS, applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { MultiplayerGame } from './MultiplayerGame';
@@ -20,6 +20,7 @@ const previewPosition: Record<number, [Power, Side]> = {
 const other = (side: Side): Side => side === 'white' ? 'black' : 'white';
 const same = (a:{row:number;col:number},b:{row:number;col:number}) => a.row === b.row && a.col === b.col;
 const squareName = (s:{row:number;col:number}) => `${files[s.col]}${8-s.row}`;
+const backend:BackendName='fairy';
 
 export function App() {
   const [sound] = useState(createSoundPlayer);
@@ -38,7 +39,7 @@ export function App() {
   const [promotionMove,setPromotionMove] = useState<Move|null>(null);
   const [telemetry,setTelemetry] = useState<Array<AiSearchReport & { ply:number; explanation?:SearchExplanation }>>([]);
   const [aiWorker] = useState(createBrowserAiWorker);
-  const [backend,setBackend] = useState<BackendName>('legacy');
+  const [engineStatus,setEngineStatus] = useState<'warming'|'ready'|'unavailable'>('warming');
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
 
@@ -67,16 +68,20 @@ export function App() {
     </button>
   );
 
-  const terminateWorker = aiWorker.reset;
-  const exitToMenu = () => { epochRef.current += 1; terminateWorker(); setThinking(false); setScreen('landing'); };
-  const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; terminateWorker(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
+  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen('landing'); };
+  const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; epochRef.current += 1; terminateWorker(); };
-  }, []);
+    return () => { mountedRef.current = false; epochRef.current += 1; aiWorker.reset(); };
+  }, [aiWorker]);
   useEffect(() => {
-    if (screen !== 'game') { epochRef.current += 1; terminateWorker(); }
-  }, [screen]);
+    if (screen!=='landing') return;
+    let visible=true;
+    void aiWorker.prepareFairy().then(result=>{
+      if(visible) setEngineStatus('kind' in result?'unavailable':'ready');
+    });
+    return ()=>{visible=false;};
+  }, [aiWorker,screen]);
   useEffect(() => {
     if (screen !== 'game' || game?.status !== 'over') return;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -100,13 +105,35 @@ export function App() {
     setPromotionMove(null);
     if (next.reason === 'Forfeit') setScreen('over');
   };
-  const start = () => { sound.unlock(); sound.play('start'); epochRef.current += 1; terminateWorker(); const next = createGame(); const side:Side = Math.random() < .5 ? 'white' : 'black'; const aiSide = other(side); const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide); setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]); setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game'); if (side === 'black') makeAiMove(next,initialBeliefs,aiSide); };
+  const start = () => {
+    sound.unlock(); sound.play('start'); epochRef.current += 1; aiWorker.cancelTurn();
+    const next = createGame();
+    const side:Side = Math.random() < .5 ? 'white' : 'black';
+    const aiSide = other(side);
+    const initialBeliefs = createBeliefs(toPublicState(next,aiSide),aiSide);
+    setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]);
+    setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game');
+    if (side === 'black') void makeAiMove(next,initialBeliefs,aiSide);
+    else void aiWorker.prepareFairy(epochRef.current);
+  };
   const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side,started=performance.now()) => {
     setThinking(true);
     const epoch=epochRef.current;
     const publicState=toPublicState(current,aiSide);
     const preparationMs=performance.now()-started;
-    const analysis=await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED,undefined,backend);
+    const waitStarted=performance.now();
+    setEngineStatus('warming');
+    const readiness=await aiWorker.prepareFairy(epoch);
+    if(epoch!==epochRef.current) return;
+    setEngineStatus('kind' in readiness?'unavailable':'ready');
+    // Keep observer-view preparation in the turn budget, but start its clock
+    // again after the engine is ready to receive the search.
+    started+=performance.now()-waitStarted;
+    const analysis:AiSearchReport|null='kind' in readiness
+      ? {...workerFallbackReport('ERROR_FALLBACK',0),termination:readiness.message,
+        diagnostics:{workerExecution:{stage:'startup',failure:readiness,ready:false,runtime:navigator.userAgent,recovered:false,checkpoint:false}}}
+      : await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED,undefined,backend,epoch,
+        import.meta.env.VITE_FAIRY_CONCEALMENT==='1');
     if (epoch!==epochRef.current || !analysis) return;
     const applyStarted=performance.now();
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move),currentBeliefs);
@@ -188,10 +215,7 @@ export function App() {
               <ChessPiece type="rook" side="white" /><span><strong>MULTIPLAYER</strong><small>Play a friend with a room code</small></span><b aria-hidden="true">›</b>
             </button>
           </div>
-          <label>Singleplayer engine <select value={backend} onChange={event=>setBackend(event.target.value as BackendName)}>
-            <option value="fairy">Fairy-Stockfish (experimental)</option>
-            <option value="legacy">Legacy</option>
-          </select></label>
+          {engineStatus==='unavailable' && <p role="status">Fairy-Stockfish is unavailable. Starting a game will retry.</p>}
           <details className="home-rules">
             <summary>How to play</summary>
             <p>Select one of your pieces to see its movement power and legal moves. Watch your opponent’s moves to work out their powers. The piece with king power is the one you must protect.</p>
@@ -216,9 +240,11 @@ export function App() {
       onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
       onIllegalMove={() => sound.play('illegal')}
       developerPanel={<>
-        {backend==='fairy' && lastDecision && <p className="match-history" role="status">
+        {thinking && engineStatus==='warming' && <p className="match-history" role="status">Preparing Fairy-Stockfish…</p>}
+        {lastDecision && <p className="match-history" role="status">
           {lastDecision.diagnostics?.decisionPath==='tactical-fallback'||
-            lastDecision.diagnostics?.decisionPath==='legal-fallback'?'Referee · emergency move':
+            lastDecision.diagnostics?.decisionPath==='legal-fallback'
+              ? `Referee · emergency move${lastDecision.termination?` · ${lastDecision.termination}`:''}`:
             lastDecision.hardFailure?'AI worker interrupted · emergency move':
             lastSearch?.used==='fairy'?'Fairy-Stockfish':
             lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}

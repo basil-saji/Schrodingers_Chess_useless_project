@@ -88,6 +88,11 @@ export function buildGameExport(state: GameState, options: ExportOptions): strin
         if(diagnostic) {
           if(diagnostic.requestedBackend&&diagnostic.appliedBackend) {
             extra.push(`requested engine ${diagnostic.requestedBackend}, applied engine ${diagnostic.appliedBackend}`);
+          if(diagnostic?.fairyReady) {
+            const {game,version,startupMs,preparationMs,recoveredFrom}=diagnostic.fairyReady;
+            extra.push(`Fairy READY ${version}, session ${game}, WASM startup ${startupMs.toFixed(1)} ms, preparation outside decision ${preparationMs.toFixed(1)} ms`);
+            if(recoveredFrom) extra.push(`Fairy initialization recovered after ${recoveredFrom.kind} (${recoveredFrom.message})`);
+          }
           }
           if(diagnostic.fairy) extra.push(`backend ${JSON.stringify(diagnostic.fairy)}`);
           const build=diagnostic.workerBuild;

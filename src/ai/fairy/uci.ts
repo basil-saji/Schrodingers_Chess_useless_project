@@ -5,7 +5,7 @@ import type {ResolvedPosition} from './position';
 export const fairyVersion='Fairy-Stockfish 718ebc6 · Schrodinger classical v1';
 export type UciScore={kind:'cp'|'mate'; value:number};
 export type UciLine={score:UciScore; depth:number; nodes:number; pv:string[]};
-export type UciAnalysis={best:string; lines:UciLine[]; stopped:boolean};
+export type UciAnalysis={best:string; lines:UciLine[]};
 
 export function parseInfo(line:string):{index:number;line:UciLine}|undefined {
   if(!line.startsWith('info depth ')||/\b(?:upperbound|lowerbound)\b/.test(line)) return;
@@ -62,7 +62,7 @@ export function createUciEngine(spawn?:()=>Worker) {
     initializedMs=undefined;
   }
 
-  function exchange<T>(commands:string[], handle:(line:string)=>T|undefined, deadline:number, stopAt?:number):Promise<T> {
+  function exchange<T>(commands:string[], handle:(line:string)=>T|undefined, deadline:number):Promise<T> {
     const current=worker;
     if(!current||pending) return Promise.reject(new Error('Fairy-Stockfish UCI command overlap'));
     return new Promise((resolve,reject)=>{
@@ -77,7 +77,6 @@ export function createUciEngine(spawn?:()=>Worker) {
       };
       function finish(error?:Error, result?:T) {
         clearTimeout(timeout);
-        clearTimeout(stop);
         current!.removeEventListener('error',onError);
         current!.removeEventListener('messageerror',onError);
         current!.removeEventListener('message',onMessage);
@@ -85,10 +84,8 @@ export function createUciEngine(spawn?:()=>Worker) {
         if(error) reject(error); else resolve(result!);
       }
       pending=finish;
-      const timeout=setTimeout(()=>finish(new Error('Fairy-Stockfish UCI deadline')),Math.max(0,deadline-performance.now()));
-      const stop=stopAt===undefined?undefined:setTimeout(()=>{
-        try {current.postMessage('stop');} catch {finish(new Error('Fairy-Stockfish stop failed'));}
-      },Math.max(0,stopAt-performance.now()));
+      const timeout=setTimeout(()=>finish(new Error(`Fairy-Stockfish UCI deadline (${commands.at(-1)?.split(' ').slice(0,2).join(' ')})`)),
+        Math.max(0,deadline-performance.now()));
       current.addEventListener('error',onError);
       current.addEventListener('messageerror',onError);
       current.addEventListener('message',onMessage);
@@ -153,6 +150,9 @@ export function createUciEngine(spawn?:()=>Worker) {
   return {
     ready, retire,
     get startupMs(){return initializedMs;},
+    newGame(deadline:number) {
+      return action(()=>exchange(['ucinewgame','isready'],line=>line==='readyok'?true:undefined,deadline));
+    },
     legalMoves(position:ResolvedPosition, deadline:number) {
       return action(()=>{
         const moves=new Set<string>();
@@ -167,10 +167,10 @@ export function createUciEngine(spawn?:()=>Worker) {
       return action(()=>{
         const lines=new Map<number,UciLine>();
         const start=performance.now();
-        // Leave time to drain bestmove on a slower browser. Asyncify and the
-        // worker's event queue can delay the stop acknowledgement after search.
-        const transportReserve=Math.min(75,Math.max(35,(deadline-start)*.3));
-        const stopAt=deadline-transportReserve*.6;
+        // This single-threaded WASM search owns its worker while running. A
+        // posted stop would queue behind go and could affect the next command.
+        // Bound native thinking instead and drain bestmove before reusing UCI.
+        const transportReserve=Math.min(95,Math.max(40,(deadline-start)*.4));
         const compute=Math.max(1,Math.floor(deadline-start-transportReserve));
         return exchange([
           `setoption name MultiPV value ${multiPv}`,position.command,
@@ -179,8 +179,8 @@ export function createUciEngine(spawn?:()=>Worker) {
           const info=parseInfo(line);
           if(info) lines.set(info.index,info.line);
           const result=/^bestmove (\S+)/.exec(line);
-          return result?{best:result[1],lines:[...lines.values()],stopped:performance.now()>=stopAt}:undefined;
-        },deadline,stopAt);
+          return result?{best:result[1],lines:[...lines.values()]}:undefined;
+        },deadline);
       });
     },
   };

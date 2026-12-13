@@ -542,7 +542,7 @@ function beliefFromMemory(memory:BeliefMemory, observer:Side, promotionsCount:nu
     observations: Object.fromEntries(Object.entries(memory.pieces).map(([id, piece]) => [id, piece.moves.length]))}) as unknown as BeliefState;
 }
 
-function observePublicTurn(memory:BeliefMemory, previous:PublicState, current:PublicState, observer:Side):BeliefMemory {
+function observePublicTurn(memory:BeliefMemory, previous:PublicState, current:PublicState, observer:Side, movementOnly=false):BeliefMemory {
   const move = current.lastMove;
   const moved = move && previous.pieces.find(piece => piece.id === move.pieceId || same(piece.square, move.from));
   let movement: Record<string, number> | undefined;
@@ -576,6 +576,7 @@ function observePublicTurn(memory:BeliefMemory, previous:PublicState, current:Pu
     movement = {[move.capturedPieceId]: powerBit('pawn')};
     reason = 'Captured en passant';
   }
+  if(movementOnly) return remember(memory,current.history.length,current.pieces,move,movement,undefined,reason);
   const board = worldFromPublic(current);
   const ownRoyal = royal(board, observer);
   const ownMove = moved?.side === observer;
@@ -597,7 +598,8 @@ function observePublicTurn(memory:BeliefMemory, previous:PublicState, current:Pu
     ? {present:checked,attackers:threats,reason:ownMove ? 'Own legal move leaves royal safe' : undefined} : undefined,reason,royalSafety);
 }
 
-function replayBeliefMemory(view:PublicState, observer:Side, roster:RosterPiece[], previousMemory?:BeliefMemory) {
+function replayBeliefMemory(view:PublicState, observer:Side, roster:RosterPiece[], previousMemory?:BeliefMemory,
+  movementOnly=false, deadline=Infinity) {
   let memory = initialMemory(roster);
   const fullRoster = view.roster ?? view.pieces;
   const priorChecks = new Map(previousMemory?.evidence.flatMap(event => event.check === undefined ? [] : [[event.ply, event.check] as const]));
@@ -608,8 +610,9 @@ function replayBeliefMemory(view:PublicState, observer:Side, roster:RosterPiece[
       view.pieces.find(unit=>unit.id===id)?.power} : {})}));
   const opening: PublicState = {...view, pieces:shown, history:[], lastMove:undefined, enPassant:undefined, ownKingInCheck:checkAt(0)};
   let previous = opening;
-  if (opening.ownKingInCheck !== undefined) memory = observePublicTurn(memory, opening, opening, observer);
-  view.history.forEach((move, index) => {
+  if (opening.ownKingInCheck !== undefined && !movementOnly) memory = observePublicTurn(memory, opening, opening, observer);
+  for(const [index,move] of view.history.entries()) {
+    if(performance.now()>=deadline) break;
     const moved = previous.pieces.find(piece => piece.id === move.pieceId || same(piece.square, move.from));
     const ply = index + 1;
     const enPassant = moved && (move.doublePawnAdvance || view.enPassant?.pawnId === moved.id && ply === view.history.length)
@@ -624,10 +627,23 @@ function replayBeliefMemory(view:PublicState, observer:Side, roster:RosterPiece[
       return [piece];
     });
     const current = {...view,pieces,history:view.history.slice(0,ply),lastMove:move,enPassant,ownKingInCheck:checkAt(ply)};
-    memory = observePublicTurn(memory, previous, current, observer);
+    memory = observePublicTurn(memory, previous, current, observer,movementOnly);
     previous = current;
-  });
+  }
   return memory;
+}
+
+/** The opponent-observable movement subset, independent of either private map. */
+export function publicMovementMemory(view:PublicState, mover:Side, deadline:number) {
+  const roster=view.roster?.filter(piece=>piece.side===mover);
+  if(roster?.length!==16) return;
+  const memory=replayBeliefMemory({...view,ownOriginalPowers:undefined,ownCheckHistory:undefined,ownKingInCheck:undefined},
+    other(mover),roster,undefined,true,deadline);
+  if(memory.ply===view.history.length) return memory;
+}
+
+export function observePublicMovement(memory:BeliefMemory, previous:PublicState, next:PublicState, mover:Side) {
+  return observePublicTurn(memory,previous,next,other(mover),true);
 }
 
 /** Incorporates only public evidence; it never turns a belief into engine ground truth. */
@@ -1870,11 +1886,12 @@ export type AiDecisionDiagnostics = {
   layers?:Array<{depth:number;allocated:number;completed:number}>;
   usablePartialDepth?:number;
   workerExecution?:{stage:WorkerStage; failure?:WorkerFailure; ready:boolean; runtime:string; recovered:boolean; checkpoint:boolean};
+  fairyReady?:import('../ai/workerProtocol').FairyReady;
   decisionPath?:'search'|'degraded-search'|'tactical-fallback'|'legal-fallback';
   diagnosticsError?:string;
   belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; threatMs:number; selectedRisk?:BeliefRisk} & BeliefWork;
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean;
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean;
   experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode;
   progress?:(stage:WorkerStage,checkpoint?:AiSearchReport)=>void };
 

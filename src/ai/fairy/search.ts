@@ -1,8 +1,9 @@
-import {applyMove, chooseAiMoveReport, emergencyAiIntents, sampledWorlds, type AiSearchOptions, type AiSearchReport,
+import {applyMove, chooseAiMoveReport, emergencyAiIntents, inCheck, sampledWorlds, toPublicState, type AiSearchOptions, type AiSearchReport,
   type BeliefState, type GameState, type Power, type PublicState} from '../../game/engine';
 import {inspectMemory} from '../beliefMemory';
 import {adaptWorld, fromUci, toUci, type ResolvedPosition} from './position';
 import {fairyVersion, type createUciEngine, type UciLine} from './uci';
+import {movementDisclosure} from './concealment';
 
 export type BackendName='legacy'|'fairy';
 export type DecisionBackend=(state:PublicState,beliefs:BeliefState,options:AiSearchOptions)=>Promise<AiSearchReport>;
@@ -14,6 +15,7 @@ export type FairyRun={
   terminalWorlds?:number;
   capturedRoyalExclusions?:number;
   discovery:number; crossWorld:number; rootChecks:number;
+  concealment?:{model:'public movement'; elapsedMs:number; baseline:string; baselineBits?:number; selectedBits?:number; changed:boolean};
   selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
 };
 
@@ -37,7 +39,11 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       draws.push(value);
       return value;
     });
+    const checkCancelled=()=>{
+      if(options.cancelled?.()) throw new Error('Fairy decision cancelled');
+    };
     const fallback=async(reason:string, category:NonNullable<FairyRun['fallbackCategory']>)=>{
+      checkCancelled();
       run.reason=reason;
       run.fallbackCategory=category;
       run.startupMs??=engine.startupMs;
@@ -98,12 +104,13 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       if(!worlds.length) return fallback('No admissible nonterminal representative worlds','sampling');
       if(worlds.length<target) return fallback('Representative sampling did not finish','sampling');
       if(finishAt-performance.now()<220) return fallback('Insufficient shared Fairy-Stockfish budget','budget');
-      await engine.ready(Math.min(finishAt-160,performance.now()+400));
+      if(engine.startupMs===undefined) return fallback('Fairy-Stockfish was not prepared before the decision','initialization');
       run.startupMs=engine.startupMs;
 
       const positions=[...trials.values()];
       options.progress?.('generation');
       for(const {position} of positions) {
+        checkCancelled();
         const legal=await engine.legalMoves(position,Math.min(finishAt,performance.now()+140));
         if(legal.size!==position.legal.size||[...legal].some(move=>!position.legal.has(move))) {
           return fallback('Fairy-Stockfish and referee legal root moves differ','incompatible');
@@ -118,6 +125,7 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       const discoveryEnd=performance.now()+Math.max(0,finishAt-performance.now())*.38;
       let nodes=0;
       for(const [index,{position,state}] of positions.entries()) {
+        checkCancelled();
         const end=performance.now()+(discoveryEnd-performance.now())/(positions.length-index);
         if(end-performance.now()<45) return fallback('Fairy-Stockfish candidate discovery did not finish','budget');
         const analysis=await engine.analyze(position,end,sharedRoots,Math.min(2,sharedRoots.length));
@@ -140,6 +148,7 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       options.progress?.('search');
       const evaluations:Map<string,UciLine>[]=[];
       for(const [index,{position,state}] of positions.entries()) {
+        checkCancelled();
         const end=performance.now()+(finishAt-performance.now())/(positions.length-index);
         if(end-performance.now()<45) return fallback('Fairy-Stockfish cross-world allocation expired','budget');
         const analysis=await engine.analyze(position,end,common,common.length);
@@ -183,6 +192,47 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         return [{move, scores, depth, utility:.77*mean+.23*Math.min(...values)-.12*loss}];
       }).sort((a,b)=>b.utility-a.utility||b.depth-a.depth);
       if(!ranking.length) return fallback('No constrained candidate received comparable scores in every world','coverage');
+      const baseline=ranking[0];
+      if(options.concealment) {
+        const begin=performance.now();
+        const end=Math.min(deadline-45,begin+16);
+        const details:NonNullable<FairyRun['concealment']>={model:'public movement',elapsedMs:0,baseline:baseline.move,changed:false};
+        // Mate scores, shallow evaluations and checked positions keep the
+        // original search order. Limit the adjustment to close tactical peers.
+        if(ranking.length>1&&baseline.depth>=4&&ranking.every(item=>item.scores.every(line=>line.score.kind==='cp'))&&
+            positions.every(({state})=>!inCheck(state,view.turn))) {
+          const peer=ranking.filter(item=>item.depth>=4&&baseline.utility-item.utility<=.015&&
+            item.scores.every((line,i)=>line.score.value>=baseline.scores[i].score.value-15));
+          const measure=peer.length>1?movementDisclosure(view,view.turn,end):undefined;
+          const bits=(move:string)=>{
+            const first=positions[0];
+            const next=applyMove(first.state,first.position.legal.get(move)!);
+            if(next?.status==='playing') return measure?.(toPublicState(next));
+          };
+          if(measure) {
+            const initial=bits(baseline.move);
+            details.baselineBits=details.selectedBits=initial;
+            if(initial!==undefined) {
+              let best=baseline;
+              let adjusted=baseline.utility;
+              for(const item of peer.slice(1)) {
+                if(performance.now()>=end) break;
+                const disclosed=bits(item.move);
+                if(disclosed===undefined||initial-disclosed<.5) continue;
+                const score=item.utility+.0075*Math.min(2,initial-disclosed);
+                if(score>adjusted) {best=item;adjusted=score;details.selectedBits=disclosed;}
+              }
+              if(best!==baseline) {
+                ranking.splice(ranking.indexOf(best),1);
+                ranking.unshift(best);
+                details.changed=true;
+              }
+            }
+          }
+        }
+        details.elapsedMs=performance.now()-begin;
+        run.concealment=details;
+      }
       const top=ranking[0];
       const selectedMove=positions[0].position.legal.get(top.move)!;
       run.used='fairy';

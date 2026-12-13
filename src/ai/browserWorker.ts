@@ -1,7 +1,7 @@
 import {AI_SEARCH_GRACE_MS, AI_SEARCH_TIME_BUDGET_MS, AI_WORKER_TRANSPORT_MS, workerFallbackReport,
   type AiSearchReport, type BeliefState, type PublicState} from '../game/engine';
 import {aiBuildIdentity} from './buildIdentity';
-import {AI_WORKER_PROTOCOL, failureDetails, workerClock, type WorkerBuild, type WorkerFailure, type WorkerRequest,
+import {AI_WORKER_PROTOCOL, failureDetails, workerClock, type FairyReady, type WorkerBuild, type WorkerCommand, type WorkerFailure, type WorkerRequest,
   type WorkerResponse, type WorkerStage} from './workerProtocol';
 import workerAsset from './ai.worker?worker&url';
 import type {BackendName} from './fairy/search';
@@ -23,21 +23,107 @@ export function createBrowserAiWorker() {
   let id = 0;
   let startupFailures = 0;
   let startupFailure: WorkerFailure | undefined;
+  let fairy:FairyReady|undefined;
+  let preparing:Promise<FairyReady|WorkerFailure>|undefined;
+  let cancelPreparation:(()=>void)|undefined;
+  let unavailable:{game:number;failure:WorkerFailure}|undefined;
+  let token=0;
+
+  const validBuild=(message:Extract<WorkerResponse,{type:'ready'}>)=>
+    message.protocol===AI_WORKER_PROTOCOL && message.build?.worker===aiBuildIdentity.worker &&
+    message.build?.commit===aiBuildIdentity.commit && Number.isFinite(message.at);
 
   function discard() {
+    cancelPreparation?.();
     worker?.terminate();
     worker = undefined;
     ready = undefined;
+    fairy = undefined;
   }
 
   function reset() {
     cancel?.();
     discard();
+    unavailable=undefined;
     startupFailures = 0;
     startupFailure = undefined;
   }
 
-  function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true, seed?:number, backend?:BackendName) {
+  function prepareOnce(game:number):Promise<FairyReady|WorkerFailure> {
+    return new Promise(resolve=>{
+      try {worker??=new Worker(workerAsset,{type:'module'});}
+      catch(error) {resolve(failureDetails(error,'construction','startup'));return;}
+      const active=worker;
+      const current=++token;
+      const finish=(result:FairyReady|WorkerFailure)=>{
+        clearTimeout(timer);
+        cancelPreparation=undefined;
+        active.removeEventListener('message',message);
+        active.removeEventListener('messageerror',messageError);
+        active.removeEventListener('error',error);
+        resolve(result);
+      };
+      const fail=(kind:string,message:string)=>finish({kind,message,stage:'startup',asset:workerAsset});
+      const message=(event:MessageEvent<WorkerResponse>)=>{
+        const data=event.data;
+        if(data?.type==='ready') {
+          if(!validBuild(data)) {fail('build-mismatch','Fairy worker and application builds differ');return;}
+          ready={build:data.build,at:data.at};
+        } else if(data?.type==='fairy-ready'&&data.token===current) {
+          if(!ready||data.ready?.game!==game||typeof data.ready.version!=='string'||
+              !Number.isFinite(data.ready.startupMs)||!Number.isFinite(data.ready.preparationMs)) {
+            fail('invalid-response','Invalid Fairy readiness response');return;
+          }
+          finish(data.ready);
+        } else if(data?.type==='fairy-prepare-failure'&&data.token===current) finish(data.failure);
+      };
+      const messageError=()=>fail('response-deserialization','Fairy readiness response could not be deserialized');
+      const error=(event:ErrorEvent)=>fail('worker-load',event.message||'Fairy worker failed before readiness');
+      const timer=setTimeout(()=>fail('fairy-startup-deadline','Fairy initialization did not complete'),15_000);
+      cancelPreparation=()=>fail('cancelled','Fairy preparation cancelled');
+      active.addEventListener('message',message);
+      active.addEventListener('messageerror',messageError);
+      active.addEventListener('error',error);
+      try {active.postMessage({type:'prepare-fairy',token:current,game} satisfies WorkerCommand);}
+      catch(error) {finish(failureDetails(error,'request-serialization','startup'));}
+    });
+  }
+
+  async function prepareFairy(game=0):Promise<FairyReady|WorkerFailure> {
+    if(preparing) {
+      const result=await preparing;
+      if('kind' in result&&result.kind!=='cancelled') return result;
+      return prepareFairy(game);
+    }
+    if(fairy?.game===game) return fairy;
+    if(unavailable?.game===game) return unavailable.failure;
+    const job=(async()=>{
+      const started=performance.now();
+      let result=await prepareOnce(game);
+      let recoveredFrom:WorkerFailure|undefined;
+      if('kind' in result&&result.kind!=='cancelled'&&result.kind!=='build-mismatch') {
+        recoveredFrom=result;
+        discard();
+        result=await prepareOnce(game);
+      }
+      if('kind' in result) {
+        if(result.kind!=='cancelled') {
+          discard();
+          unavailable={game,failure:result};
+        }
+      } else {
+        fairy={...result,preparationMs:performance.now()-started,recoveredFrom:recoveredFrom??fairy?.recoveredFrom};
+        unavailable=undefined;
+      }
+      return fairy??result;
+    })();
+    preparing=job;
+    try {return await job;}
+    finally {preparing=undefined;}
+  }
+
+  function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true,
+    seed?:number, backend?:BackendName, game?:number, concealment=false) {
     return new Promise<AiSearchReport|null>(resolve => {
       if (cancel) { resolve(null); return; }
       const requestId = ++id;
@@ -47,6 +133,7 @@ export function createBrowserAiWorker() {
       const absoluteHardDeadline = absoluteStart + AI_WATCHDOG_MS;
       const softDeadline = absoluteStart + AI_SEARCH_TIME_BUDGET_MS;
       const recovered = startupFailures > 0;
+      const fairyReady=fairy;
       let stage:WorkerStage = ready ? 'request' : 'startup';
       let checkpoint:AiSearchReport|undefined;
       let postedMs = 0, settled = false;
@@ -71,7 +158,7 @@ export function createBrowserAiWorker() {
         return;
       }
       const active = worker;
-      const settle = (report:AiSearchReport|null, failure?:WorkerFailure) => {
+      const settle = (report:AiSearchReport|null, failure?:WorkerFailure, keepWorker=false) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -84,11 +171,12 @@ export function createBrowserAiWorker() {
           startupFailure = failure;
         }
         const workerReady = ready;
-        if (failure || !report) discard();
+        if (failure || (!report&&!keepWorker)) discard();
         else { startupFailures = 0; startupFailure = undefined; }
         if (!report) { resolve(null); return; }
+        if(report.diagnostics?.fairy?.used==='legacy' && ['engine','budget','initialization'].includes(report.diagnostics.fairy.fallbackCategory??'')) fairy=undefined;
         const clocks = report.workerClocks;
-        resolve({...report, diagnostics:{...report.diagnostics,
+        resolve({...report, diagnostics:{...report.diagnostics,fairyReady,
           workerBuild:report.diagnostics?.workerBuild ?? workerReady?.build,
           workerExecution:report.diagnostics?.workerExecution ?? {stage:'response',ready:!!workerReady,runtime,recovered,checkpoint:false}},
           transport:{startup:stage === 'startup' || !workerReady || workerReady.at < sentFrom ? undefined : workerReady.at-sentFrom,
@@ -107,8 +195,7 @@ export function createBrowserAiWorker() {
       const onMessage = (event:MessageEvent<WorkerResponse>) => {
         const message = event.data && typeof event.data === 'object' ? event.data : undefined;
         if (message?.type === 'ready') {
-          if (message.protocol !== AI_WORKER_PROTOCOL || message.build?.worker !== aiBuildIdentity.worker ||
-            message.build?.commit !== aiBuildIdentity.commit || !Number.isFinite(message.at)) {
+          if (!validBuild(message)) {
             fail({kind:'build-mismatch',stage:'startup',
               message:`Expected worker ${aiBuildIdentity.worker} protocol ${AI_WORKER_PROTOCOL}, received ${message.build?.worker ?? 'unknown'} protocol ${message.protocol}`});
             return;
@@ -117,6 +204,7 @@ export function createBrowserAiWorker() {
           stage = 'request';
           return;
         }
+        if(message?.type==='fairy-ready'||message?.type==='fairy-prepare-failure') return;
         // A response from a retired turn or game can never settle this request.
         if (message && 'id' in message && message.id !== requestId) return;
         if (!ready || !message || !('id' in message)) {
@@ -146,13 +234,19 @@ export function createBrowserAiWorker() {
         settle(message.report);
       };
       const timer = setTimeout(onWatchdog, Math.max(0,hardDeadline-performance.now()));
-      cancel = () => settle(null);
+      cancel = () => {
+        if(!fairyReady) {settle(null);return;}
+        try {
+          active.postMessage({type:'cancel',id:requestId} satisfies WorkerCommand);
+          settle(null,undefined,true);
+        } catch {settle(null);}
+      };
       active.addEventListener('error',onError);
       active.addEventListener('messageerror',onMessageError);
       active.addEventListener('message',onMessage);
       try {
         const postStarted = performance.now();
-        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend};
+        const message:WorkerRequest = {id:requestId,publicState,beliefs,softDeadline,diagnostics,seed,backend,game,concealment};
         active.postMessage(message);
         postedMs = performance.now() - postStarted;
       } catch (error) {
@@ -160,5 +254,5 @@ export function createBrowserAiWorker() {
       }
     });
   }
-  return {request,reset};
+  return {request,reset,prepareFairy,cancelTurn:()=>cancel?.()};
 }
