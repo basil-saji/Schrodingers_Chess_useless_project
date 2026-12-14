@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyMove, createGame, type GameState } from '../game/engine';
+import * as engine from '../game/engine';
 import { App, GameOverReveal } from './App';
 import { MatchView } from './MatchView';
 
@@ -23,13 +24,54 @@ it('starts single-player with the board and keeps the mapping export on the resu
     expect(container.querySelectorAll('.chess-board button')).toHaveLength(64);
     expect(container.querySelector('[aria-label="Game sound"]')?.getAttribute('aria-pressed')).toBe('true');
     expect((play.mock.contexts[0] as HTMLAudioElement).src).toContain('/default/game-start.mp3');
-    expect(container.textContent).not.toContain('EXPORT GAME');
+    expect(container.textContent).not.toContain('Export game');
     const forfeit = Array.from(container.querySelectorAll('button')).find(button => button.getAttribute('aria-label') === 'Forfeit');
     expect(forfeit).toBeDefined();
     act(() => forfeit!.click());
-    expect(container.textContent).toContain('EXPORT GAME');
+    expect(container.textContent).toContain('Export game');
   } finally {
     act(() => root.unmount());
+    random.mockRestore();
+    play.mockRestore();
+    pause.mockRestore();
+  }
+});
+
+it('keeps the last move visible, then waits for the player to open the review', () => {
+  const original = createGame(() => .1);
+  const pieces: engine.Piece[] = [
+    {id:'wk',side:'white',power:'king',visual:'king',square:{row:2,col:5},initialSquare:{row:2,col:5},hasMoved:true},
+    {id:'wq',side:'white',power:'queen',visual:'queen',square:{row:2,col:6},initialSquare:{row:2,col:6},hasMoved:true},
+    {id:'bk',side:'black',power:'king',visual:'king',square:{row:0,col:7},initialSquare:{row:0,col:7},hasMoved:true},
+  ];
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const game = vi.spyOn(engine,'createGame').mockReturnValue({...original,pieces,initialPieces:pieces,positionCounts:undefined});
+  const random = vi.spyOn(Math,'random').mockReturnValue(0);
+  const play = vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined);
+  const pause = vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(() => {});
+  vi.useFakeTimers();
+  try {
+    act(() => root.render(<App />));
+    act(() => container.querySelector<HTMLButtonElement>('.match-home-primary')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('.match-square[aria-label^="g6,"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('.match-square[aria-label="g7"]')!.click());
+    expect(container.querySelector('.match-square.is-last[aria-label^="g7,"]')).not.toBeNull();
+    expect(container.querySelector('.match-square.is-checked[aria-label^="h8,"]')).not.toBeNull();
+    expect(container.querySelector('dialog')).toBeNull();
+    act(() => vi.advanceTimersByTime(650));
+    expect(container.querySelector('dialog[open]')?.textContent).toContain('You won');
+    expect(container.querySelector('dialog')?.textContent).toContain('White won by checkmate');
+    act(() => vi.advanceTimersByTime(5000));
+    expect(container.querySelector('.result-panel')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('dialog .game-button-primary')!.click());
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelector('.view-toggle [aria-selected="true"]')?.textContent).toBe('Final position');
+    expect(container.querySelector('.reveal-square.last-move[aria-label$="on g7"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    game.mockRestore();
     random.mockRestore();
     play.mockRestore();
     pause.mockRestore();
@@ -109,8 +151,8 @@ describe('GameOverReveal component', () => {
     // 2. Toggle control exists with two options
     const toggleButtons = container.querySelectorAll<HTMLButtonElement>('.view-toggle button');
     expect(toggleButtons).toHaveLength(2);
-    expect(toggleButtons[0].textContent).toContain('ORIGINAL REVEAL');
-    expect(toggleButtons[1].textContent).toContain('FINAL POSITION');
+    expect(toggleButtons[0].textContent).toBe('Original reveal');
+    expect(toggleButtons[1].textContent).toBe('Final position');
 
     // Default is ORIGINAL REVEAL
     expect(toggleButtons[0].classList.contains('active')).toBe(true);
@@ -163,8 +205,8 @@ describe('GameOverReveal component', () => {
     // 5. Actions exist
     const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.gameover-actions button'));
     expect(buttons.map(b => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      '↓ EXPORT GAME',
-      'START NEW GAME →',
+      'Export game',
+      'Start new game',
     ]);
 
     act(() => {

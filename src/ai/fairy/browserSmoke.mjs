@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises';
 
 let networkAvailable=true;
 const [directory,mode='normal']=process.argv.slice(2);
-if(!directory||!['normal','slow','offline','recovery','drain'].includes(mode))
-  throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain]');
+if(!directory||!['normal','slow','offline','recovery','drain','checkmate'].includes(mode))
+  throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain|checkmate]');
 const expectConcealment=process.env.FAIRY_SMOKE_EXPECT_CONCEALMENT==='1';
 const expectVerification=process.env.FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION!=='0';
 const active=resolve(directory);
@@ -112,14 +112,25 @@ async function run() {
   const click=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
   await rpc('Page.enable');
   await rpc('Runtime.enable');
+  if(mode==='checkmate'&&process.env.FAIRY_SMOKE_MOBILE==='1')
+    await rpc('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
 
   if(mode==='slow') await rpc('Emulation.setCPUThrottlingRate',{rate:4});
   await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`
     Math.random=()=>window.humanWhite?0.1:0.9;
+    const scriptedMate=${JSON.stringify(mode)}==='checkmate';
+    // Fisher–Yates indices that give both sides orthodox movement powers.
+    const classical=[0,1,2,3,4,5,6,7,2,2,4,0,1,0,0];
     window.seed=29;
+    window.shuffleIndex=0;
     const random=Crypto.prototype.getRandomValues;
     Crypto.prototype.getRandomValues=function(values) {
       if(values instanceof Uint32Array && values.length===1) {
+        if(scriptedMate && window.shuffleIndex<30) {
+          const step=window.shuffleIndex++%15;
+          values[0]=Math.floor((classical[step]+.5)/(16-step)*2**32);
+          return values;
+        }
         values[0]=window.seed=(Math.imul(window.seed,1664525)+1013904223)>>>0;
         return values;
       }
@@ -150,6 +161,16 @@ async function run() {
             privateView:data.publicState.roster.every(piece=>!('power' in piece)) &&
               data.publicState.pieces.every(piece=>('power' in piece)===(piece.side===observer)) &&
               Object.keys(data.publicState.ownOriginalPowers).every(id=>id.startsWith(observer+'-'))});
+          if(scriptedMate) {
+            // Replay White's two moves in Fool's Mate through the real UI/referee.
+            const move=window.decisions.length===1
+              ? {from:{row:6,col:5},to:{row:5,col:5}}
+              : {from:{row:6,col:6},to:{row:4,col:6}};
+            setTimeout(()=>this.dispatchEvent(new MessageEvent('message',{data:{type:'result',id:data.id,report:{
+              elapsedMs:1, completedDepth:0, perWorldRootScores:[], finalCandidateScores:[{move}],
+            }}})),0);
+            return;
+          }
           // The sampling seed is independent of the test's setup seed.
           return super.postMessage({...data,seed:411000+data.beliefs.memory.ply});
         }
@@ -172,6 +193,29 @@ async function run() {
   await rpc('Page.navigate',{url});
   await landing();
   if(await evaluate('!!document.querySelector("select")')) throw Error('Home still exposes an engine selector');
+  if(mode==='checkmate') {
+    await evaluate('window.shuffleIndex=0');
+    await click('.match-home-primary');
+    const from=(square)=>`.match-square[data-grabbable][aria-label^="${square},"]`;
+    const move=async(a,b)=>{
+      await until(()=>evaluate(`!!document.querySelector(${JSON.stringify(from(a))})`),a+' to move');
+      await click(from(a));
+      await until(()=>evaluate(`!!document.querySelector('.match-square[aria-label="${b}"] .match-target')`),b+' target');
+      await click(`.match-square[aria-label="${b}"]`);
+    };
+    await move('e7','e5');
+    await move('d8','h4');
+    await until(()=>evaluate('!!document.querySelector(\'.is-last[aria-label^="h4,"]\') && !document.querySelector("dialog[open]")'),'visible final move before dialog');
+    await until(()=>evaluate('document.querySelector("dialog[open]")?.textContent.includes("Black won by checkmate")'),'checkmate dialog');
+    if(await evaluate('document.activeElement.textContent.trim()!=="Review game"')) throw Error('Review did not receive focus');
+    if(!await evaluate('(()=>{const box=document.querySelector("dialog").getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight;})()'))
+      throw Error('Game result dialog exceeds the viewport');
+    await click('dialog .game-button-primary');
+    await until(()=>evaluate('document.querySelector(\'.view-toggle [aria-selected="true"]\')?.textContent==="Final position"'),'final position review');
+    if(errors.length) throw Error(errors.join('\n'));
+    console.log(JSON.stringify({mode,finalMove:'d8h4',result:'Black won by checkmate',review:'Final position'}));
+    return;
+  }
   if(mode==='offline') {
     await until(()=>evaluate('!!navigator.serviceWorker.controller'),'PWA controller');
     networkAvailable=false;
@@ -183,6 +227,10 @@ async function run() {
   const games=[];
   // Start immediately, then restart during a pending search and play both colors.
   await click('.match-home-primary');
+  const labels=await evaluate(`[...document.querySelectorAll('.match-header-controls button, .match-panel-toolbar button, .match-navigation button')]
+    .map(button=>button.textContent.trim())`);
+  if(!labels.includes('Main menu')||!labels.includes('Flip board')||labels.some(label=>/[←→↓↑⇅‹›⏮⏭]/u.test(label)))
+    throw Error('Gameplay buttons still contain legacy glyphs: '+JSON.stringify(labels));
   if(mode==='normal') {
     await until(()=>evaluate('window.decisions.length===1'),'pending first search');
     await click('.match-forfeit');
@@ -196,7 +244,11 @@ async function run() {
     await until(()=>evaluate(`document.querySelector(".match-history-header")?.textContent.includes("${ply} half-move")`),'first AI move');
     await click('.match-forfeit');
     await until(()=>evaluate('!!document.querySelector(".result-panel")'),'result');
-    await evaluate('window.gameExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.includes("EXPORT GAME")).click()');
+    const resultLabels=await evaluate(`[...document.querySelectorAll('.result-screen .match-menu, .gameover-actions button')]
+      .map(button=>button.textContent.trim())`);
+    if(JSON.stringify(resultLabels)!==JSON.stringify(['Main menu','Export game','Start new game']))
+      throw Error('Unexpected result button labels: '+JSON.stringify(resultLabels));
+    await evaluate('window.gameExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Export game").click()');
     const output=await until(()=>evaluate('window.gameExport'),'game export');
     if(!output.includes('"used":"fairy"')||!output.includes('Fairy READY')||
        output.includes('WORKER_FALLBACK')||output.includes('ERROR_FALLBACK'))

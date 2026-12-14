@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { applyMove, inCheck, royal, type GameState, type Move, type Piece, type Power, type Side, type Square } from '../game/engine';
 import { ChessPiece } from './ChessPiece';
+import { ReplayIcon } from './ReplayIcon';
 import './match.css';
 
 const files = 'abcdefgh';
@@ -120,7 +121,7 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
   const [drag, setDrag] = useState<{ piece: Piece; x: number; y: number } | null>(null);
   const total = game.history.length;
   const times = useTurnClocks(game.turn, game.status === 'playing');
-  const live = reviewPly === null || reviewPly === total;
+  const live = game.status === 'over' || reviewPly === null || reviewPly === total;
   const shownPly = live ? total : reviewPly;
   const shown = useMemo(() => {
     if (live) return game;
@@ -137,7 +138,7 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
   }, [shownPly, live, panel]);
 
   useEffect(() => {
-    if (!playingReplay) return;
+    if (!playingReplay || game.status === 'over') return;
     const timer = window.setTimeout(() => {
       if (shownPly + 1 >= total) {
         setPlayingReplay(false);
@@ -147,12 +148,13 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
       }
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [playingReplay, shownPly, total]);
+  }, [playingReplay, shownPly, total, game.status]);
 
   const bottomSide = flipped ? opposite(side) : side;
   const orient = (index: number) => bottomSide === 'white' ? index : 7 - index;
   const squares = new Map(shown.pieces.map(piece => [name(piece.square), piece]));
-  const ownCheck = inCheck(shown, side) ? royal(shown, side)?.square : undefined;
+  const checkedSide = shown.status === 'over' ? shown.turn : side;
+  const ownCheck = inCheck(shown, checkedSide) ? royal(shown, checkedSide)?.square : undefined;
   const missing = opening.pieces.filter(piece => !shown.pieces.some(unit => unit.id === piece.id));
   const captured = live ? missing.find(piece => piece.id === game.lastMove?.capturedPieceId) : undefined;
   const captureSquare = captured && game.lastMove
@@ -210,7 +212,7 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
         <button type="button" className="match-brand" onClick={onExit} aria-label="Return to main menu">
           <ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong>
         </button>
-        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}><span aria-hidden="true">←</span> Main menu</button></div>
+        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}>Main menu</button></div>
       </header>
       <div className="match-layout">
         <section className="match-board-column" aria-label="Singleplayer board">
@@ -266,15 +268,15 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
 
         <aside className="match-panel" aria-label="Match details">
           <div className="match-panel-toolbar" role="group" aria-label="Match controls">
-            <button type="button" aria-pressed={panel === 'moves'} onClick={() => setPanel('moves')}><span aria-hidden="true">▤</span>Moves</button>
-            <button type="button" aria-pressed={panel === 'powers'} onClick={() => setPanel('powers')}><span aria-hidden="true">◇</span>My powers</button>
-            <button type="button" aria-pressed={flipped} onClick={() => setFlipped(!flipped)}><span aria-hidden="true">⇅</span>Flip board</button>
+            <button type="button" className="game-button" aria-pressed={panel === 'moves'} onClick={() => setPanel('moves')}>Moves</button>
+            <button type="button" className="game-button" aria-pressed={panel === 'powers'} onClick={() => setPanel('powers')}>My powers</button>
+            <button type="button" className="game-button" aria-pressed={flipped} onClick={() => setFlipped(!flipped)}>Flip board</button>
           </div>
           <div className="match-status" aria-live="polite">
             <span className={`match-status-dot${live && game.turn === side ? ' is-ready' : ''}`} aria-hidden="true" />
             <div>
               <strong>{game.status === 'over' ? 'Match complete' : !live ? (shownPly ? `Reviewing move ${Math.ceil(shownPly / 2)}` : 'Starting position') : game.turn === side ? (ownCheck ? 'You’re in check' : 'Your turn') : thinking ? 'Computer is thinking' : 'Computer’s turn'}</strong>
-              <p>{live && selected ? `${title(selected.visual)} on ${name(selected.square)} moves as ${selected.power}.` : live ? 'Opponent powers stay hidden.' : 'Return to live to make your next move.'}</p>
+              <p>{game.status === 'over' ? game.reason : live && selected ? `${title(selected.visual)} on ${name(selected.square)} moves as ${selected.power}.` : live ? 'Opponent powers stay hidden.' : 'Return to live to make your next move.'}</p>
             </div>
           </div>
           <div className="match-history-header">
@@ -306,15 +308,15 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
           {developerPanel}
           <footer className="match-panel-footer">
             <div className="match-navigation" role="group" aria-label="Review moves">
-              <button type="button" aria-label="Starting position" title="Starting position" disabled={shownPly === 0} onClick={() => goTo(0)}>⏮</button>
-              <button type="button" aria-label="Previous move" title="Previous move" disabled={shownPly === 0} onClick={() => goTo(shownPly - 1)}>‹</button>
-              <button type="button" aria-label={playingReplay ? 'Pause replay' : 'Play replay'} title={playingReplay ? 'Pause replay' : 'Play replay'} disabled={!total} onClick={toggleReplay}>{playingReplay ? 'Ⅱ' : '▶'}</button>
-              <button type="button" aria-label="Next move" title="Next move" disabled={live} onClick={() => goTo(shownPly + 1)}>›</button>
-              <button type="button" aria-label="Latest position" title="Latest position" disabled={live} onClick={() => goTo(total)}>⏭</button>
+              <button type="button" className="game-button" aria-label="Starting position" title="Starting position" disabled={game.status === 'over' || shownPly === 0} onClick={() => goTo(0)}><ReplayIcon name="first" /></button>
+              <button type="button" className="game-button" aria-label="Previous move" title="Previous move" disabled={game.status === 'over' || shownPly === 0} onClick={() => goTo(shownPly - 1)}><ReplayIcon name="previous" /></button>
+              <button type="button" className="game-button game-button-primary" aria-label={playingReplay ? 'Pause replay' : 'Play replay'} title={playingReplay ? 'Pause replay' : 'Play replay'} disabled={game.status === 'over' || !total} onClick={toggleReplay}><ReplayIcon name={playingReplay ? 'pause' : 'play'} /></button>
+              <button type="button" className="game-button" aria-label="Next move" title="Next move" disabled={live} onClick={() => goTo(shownPly + 1)}><ReplayIcon name="next" /></button>
+              <button type="button" className="game-button" aria-label="Latest position" title="Latest position" disabled={live} onClick={() => goTo(total)}><ReplayIcon name="last" /></button>
             </div>
             <div className="match-panel-actions">
-              <button type="button" className="match-live" disabled={live} onClick={() => goTo(total)}><span aria-hidden="true" />Live</button>
-              <button type="button" className="match-forfeit" aria-label="Forfeit" onClick={onForfeit}>Forfeit</button>
+              <button type="button" className="game-button match-live" disabled={live} onClick={() => goTo(total)}><span aria-hidden="true" />Live</button>
+              <button type="button" className="game-button match-forfeit" aria-label="Forfeit" disabled={game.status === 'over'} onClick={onForfeit}>Forfeit</button>
             </div>
           </footer>
         </aside>

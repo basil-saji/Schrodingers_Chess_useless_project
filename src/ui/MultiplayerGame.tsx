@@ -123,7 +123,7 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
       <main className="online-shell">
         <section className="online-card">
           <div className="online-room-controls"><button type="button" className="online-back game-button"
-            onClick={waiting ? returnToMenu : joining ? () => { setView('lobby'); setError(''); } : onExit}>← Back</button>
+            onClick={waiting ? returnToMenu : joining ? () => { setView('lobby'); setError(''); } : onExit}>Back</button>
             {soundControl}</div>
           <div className="online-emblem"><ChessPiece type={joining ? 'knight' : 'rook'} side="white" /></div>
           <h1>{waiting ? 'Waiting for opponent' : joining ? 'Join a game' : 'Play a friend'}</h1>
@@ -185,7 +185,7 @@ function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPr
     <main className="match-screen online-match">
       <header className="match-header">
         <div className="match-brand"><ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong></div>
-        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}>← Main menu</button></div>
+        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}>Main menu</button></div>
       </header>
       <div className="match-layout">
         <section className="match-board-column" aria-label="Multiplayer board">

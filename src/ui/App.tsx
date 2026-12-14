@@ -31,6 +31,7 @@ export function App() {
     catch { return false; }
   });
   const [screen,setScreen] = useState<'landing'|'game'|'over'|'multiplayer'>('landing');
+  const [showResult,setShowResult] = useState(false);
   const [game,setGame] = useState<GameState|null>(null);
   const [playerSide,setPlayerSide] = useState<Side>('white');
   const [opening,setOpening] = useState<GameState|null>(null);
@@ -87,7 +88,7 @@ export function App() {
   useEffect(() => {
     if (screen !== 'game' || game?.status !== 'over') return;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const timer = window.setTimeout(() => setScreen('over'), reducedMotion ? 0 : 230);
+    const timer = window.setTimeout(() => setShowResult(true), reducedMotion ? 0 : 650);
     return () => window.clearTimeout(timer);
   }, [screen, game?.status]);
 
@@ -109,6 +110,7 @@ export function App() {
   };
   const start = () => {
     sound.unlock(); sound.play('start'); epochRef.current += 1; aiWorker.cancelTurn();
+    setShowResult(false);
     const next = createGame();
     const side:Side = Math.random() < .5 ? 'white' : 'black';
     const aiSide = other(side);
@@ -233,7 +235,8 @@ export function App() {
   if (screen === 'multiplayer') return <MultiplayerGame onExit={exitToMenu} playSound={sound.play} soundControl={soundControl} />;
   if (!game || !opening) return null;
   if (screen === 'over') return (
-    <GameOverReveal game={game} playerSide={playerSide} onPlay={start} onExit={exitToMenu} soundControl={soundControl}
+    <GameOverReveal game={game} playerSide={playerSide} initialView={game.reason === 'Forfeit' ? 'reveal' : 'final'}
+      onPlay={start} onExit={exitToMenu} soundControl={soundControl}
       onExport={() => downloadGameExport(game, { humanSide:playerSide, aiSide:other(playerSide), telemetry,
         explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
   );
@@ -241,6 +244,7 @@ export function App() {
   const lastDecision=telemetry.at(-1);
   const lastSearch=lastDecision?.diagnostics?.fairy;
   return (
+    <>
     <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
       thinking={thinking} promotion={promotionMove} onSquare={clickSquare}
       onPromote={choosePromotion} onExit={exitToMenu} onForfeit={forfeit} soundControl={soundControl}
@@ -258,6 +262,35 @@ export function App() {
         </p>}
         {snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />}
       </>} />
+    {showResult && game.status === 'over' && <MatchResultDialog game={game} playerSide={playerSide}
+      onReview={() => { setShowResult(false); setScreen('over'); }} onPlay={start} />}
+    </>
+  );
+}
+
+function MatchResultDialog({game, playerSide, onReview, onPlay}: {
+  game: GameState; playerSide: Side; onReview: () => void; onPlay: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.open = true;
+    }
+  }, []);
+  const heading = !game.winner ? 'Game drawn' : game.winner === playerSide ? 'You won' : 'Schrödinger AI won';
+  return (
+    <dialog ref={ref} className="match-result-dialog" aria-labelledby="match-outcome" aria-describedby="match-end-reason"
+      onCancel={event => { event.preventDefault(); onReview(); }}>
+      <div className="match-result-piece"><ChessPiece type="king" side={game.winner ?? playerSide} /></div>
+      <h2 id="match-outcome">{heading}</h2>
+      <p id="match-end-reason">{resultMessage(game)}</p>
+      <div className="match-result-actions">
+        <button type="button" className="game-button game-button-primary" autoFocus onClick={onReview}>Review game</button>
+        <button type="button" className="game-button" onClick={onPlay}>Start new game</button>
+      </div>
+    </dialog>
   );
 }
 
@@ -284,6 +317,7 @@ export function GameOverReveal({
   onExport,
   onExit,
   soundControl,
+  initialView = 'reveal',
 }: {
   game: GameState;
   playerSide: Side;
@@ -291,8 +325,13 @@ export function GameOverReveal({
   onExport: () => void;
   onExit?: () => void;
   soundControl?: ReactNode;
+  initialView?: GameOverBoardView;
 }) {
-  const [view, setView] = useState<GameOverBoardView>('reveal');
+  const [view, setView] = useState<GameOverBoardView>(initialView);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (initialView === 'final') heading.current?.focus();
+  }, [initialView]);
   const aiSide = other(playerSide);
   const outcome = !game.winner ? 'draw' : game.winner === playerSide ? 'won' : 'lost';
 
@@ -309,7 +348,7 @@ export function GameOverReveal({
       <header className="match-header">
         <div className="match-brand"><ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong></div>
         <div className="match-header-controls">{soundControl}
-          {onExit && <button type="button" className="match-menu game-button" onClick={onExit}>← Main menu</button>}
+          {onExit && <button type="button" className="match-menu game-button" onClick={onExit}>Main menu</button>}
         </div>
       </header>
       <div className="match-layout">
@@ -320,14 +359,14 @@ export function GameOverReveal({
         </section>
         <aside className="match-panel result-panel" aria-label="Match result">
           <div className="match-panel-toolbar view-toggle" role="tablist" aria-label="Board view selection">
-            <button type="button" role="tab" aria-selected={view === 'reveal'} className={view === 'reveal' ? 'active' : undefined}
-              onClick={() => setView('reveal')}><span aria-hidden="true">◇</span>ORIGINAL REVEAL</button>
-            <button type="button" role="tab" aria-selected={view === 'final'} className={view === 'final' ? 'active' : undefined}
-              onClick={() => setView('final')}><span aria-hidden="true">▦</span>FINAL POSITION</button>
+            <button type="button" role="tab" aria-selected={view === 'reveal'} className={view === 'reveal' ? 'game-button active' : 'game-button'}
+              onClick={() => setView('reveal')}>Original reveal</button>
+            <button type="button" role="tab" aria-selected={view === 'final'} className={view === 'final' ? 'game-button active' : 'game-button'}
+              onClick={() => setView('final')}>Final position</button>
           </div>
           <div className={`match-status result-status result-${outcome}`}>
             <span className={`match-status-dot${outcome === 'won' ? ' is-ready' : ''}`} aria-hidden="true" />
-            <div><h1>{resultTitle(game)}</h1><p>{resultMessage(game)}</p></div>
+            <div><h1 ref={heading} tabIndex={-1}>{resultTitle(game)}</h1><p>{resultMessage(game)}</p></div>
             <strong className="result-score" aria-label={`You versus computer, ${score}`}>{score}</strong>
           </div>
           <div className="match-history-header">
@@ -340,8 +379,8 @@ export function GameOverReveal({
               : <div className="match-empty"><span>No moves recorded.</span></div>}
           </div>
           <footer className="match-panel-footer gameover-actions">
-            <button type="button" className="game-button" onClick={onExport}><span aria-hidden="true">↓</span> EXPORT GAME</button>
-            <button type="button" className="game-button game-button-primary" onClick={onPlay}>START NEW GAME <span>→</span></button>
+            <button type="button" className="game-button" onClick={onExport}>Export game</button>
+            <button type="button" className="game-button game-button-primary" onClick={onPlay}>Start new game</button>
           </footer>
         </aside>
       </div>
