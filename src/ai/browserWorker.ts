@@ -5,7 +5,7 @@ import {AI_WORKER_PROTOCOL, failureDetails, workerClock, type FairyReady, type W
   type WorkerResponse, type WorkerStage} from './workerProtocol';
 import workerAsset from './ai.worker?worker&url';
 import type {BackendName} from './fairy/search';
-import {fairyPreset, type FairyPreset} from './fairy/config';
+import {defaultTacticalVerification,fairyPreset, type FairyPreset} from './fairy/config';
 
 export const AI_WATCHDOG_MS = AI_SEARCH_TIME_BUDGET_MS + AI_SEARCH_GRACE_MS + AI_WORKER_TRANSPORT_MS;
 export const watchdogFor=(budgetMs:number)=>budgetMs+AI_SEARCH_GRACE_MS+AI_WORKER_TRANSPORT_MS;
@@ -125,7 +125,7 @@ export function createBrowserAiWorker() {
   }
 
   function request(publicState:PublicState, beliefs:BeliefState, started = performance.now(), diagnostics = true,
-    seed?:number, backend?:BackendName, game?:number, concealment=false, profile?:FairyPreset,tacticalVerification=false) {
+    seed?:number, backend?:BackendName, game?:number, concealment=false, profile?:FairyPreset,tacticalVerification=defaultTacticalVerification) {
     return new Promise<AiSearchReport|null>(resolve => {
       if (cancel) { resolve(null); return; }
       const requestId = ++id;

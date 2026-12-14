@@ -29,10 +29,14 @@ sources.push('ai/fairy/config.ts','ai/fairy/royalSafety.ts');
 sources.push('ai/fairy/tacticalVerification.ts');
 const fairyScenario=scenario.startsWith('fairy-');
 const concealmentScenario=scenario==='fairy-concealment';
-const sameFairy=['fairy-profile-match','fairy-tactics','fairy-tactical-match'].includes(scenario)||concealmentScenario;
-const rival=['stockfish19','fairy'].includes(process.env.FAIRY_RIVAL)?process.env.FAIRY_RIVAL:'legacy';
+const combined=scenario==='fairy-combined-replay'||scenario==='fairy-combined-match';
+const arms={A:{profile:'baseline',verify:false},B:{profile:'baseline',verify:true},
+  C:{profile:'expanded',verify:false},D:{profile:'expanded',verify:true}};
+const rival=['stockfish19','fairy','previous'].includes(process.env.FAIRY_RIVAL)?process.env.FAIRY_RIVAL:'legacy';
+const sameFairy=['fairy-profile-match','fairy-tactics','fairy-tactical-match','fairy-combined-replay'].includes(scenario)||
+  scenario==='fairy-combined-match'&&!process.env.FAIRY_RIVAL||concealmentScenario;
 const references={legacy:'85185358b1d2fa5a836386ee904d09e3d4bfb1b2',stockfish19:'0cc16140bd3815fecc7345fb7b134b5c70998f65',
-  fairy:'29f156dfe61a39eaad52a6279f5a01e2609bb000'};
+  fairy:'29f156dfe61a39eaad52a6279f5a01e2609bb000',previous:'9cb577b3be7896752ffcf9a2a525f7c68ae99893'};
 const copyFixture=(folder,path,contents)=>{
   mkdirSync(dirname(join(folder,path)),{recursive:true});
   writeFileSync(join(folder,path),contents);
@@ -46,7 +50,7 @@ for(const path of sources) {
   copyFixture(buildRoot,path,contents);
 }
 if(fairyScenario&&!sameFairy) {
-  const rivalPaths=rival==='fairy'?[...baseSources,...fairyAssets.map(path=>'ai/fairy/'+path),'ai/fairy/concealment.ts']:
+  const rivalPaths=rival==='previous'?sources:rival==='fairy'?[...baseSources,...fairyAssets.map(path=>'ai/fairy/'+path),'ai/fairy/concealment.ts']:
     rival==='legacy'?baseSources:[...baseSources,
     ...fairyAssets.map(path=>'ai/stockfish/'+path.replace('fairy-schrodinger','stockfish-19-schrodinger'))];
   for(const path of rivalPaths) {
@@ -103,7 +107,7 @@ function immediateReply(game) {
   }
   return {win,loss};
 }
-async function play(fixture,counter,limit,fullGame=false,backend,makeClient=createBrowserAiWorker,profile,verify=false) {
+async function play(fixture,counter,limit,fullGame=false,backend,makeClient=createBrowserAiWorker,profile='baseline',verify=false) {
   const client=makeClient(),observer=fixture.observer;
   let game=fullGame?createGame(rand(counter)):loadGame(fixture,counter);
   let beliefs=createBeliefs(toPublicState(game,observer),observer);
@@ -177,8 +181,9 @@ async function paired(settings) {
           if('kind' in ready) throw Error(ready.message);
         }
         const start=performance.now();
+        const arm=own?settings.ownArm:settings.rivalArm;
         const report=await client.request(view,beliefs[side],start,true,seed*1000+outputs.length,requested,seed,
-          settings.concealment&&own,own?settings.profile:undefined,settings.verify&&own);
+          settings.concealment&&own,arm?.profile??(own?settings.profile??'baseline':'baseline'),arm?.verify??(settings.verify&&own));
         if(!report) throw Error('Missing worker decision');
         const backend=report.diagnostics?.fairy??report.diagnostics?.stockfish;
         const duration=performance.now()-start;
@@ -207,7 +212,8 @@ async function paired(settings) {
         }
         game=answer.next;
       }
-      games.push({seed,fairySide,winner:game.winner,result:game.reason??'incomplete',outputs});
+      games.push({seed,fairySide,ownArm:settings.ownArm?.name,rivalArm:settings.rivalArm?.name,
+        winner:game.winner,result:game.reason??'incomplete',outputs});
       console.info('[fairy-benchmark]',seed,fairySide,game.reason??'incomplete',outputs.length);
     } finally {
       clients.fairy.reset();
@@ -218,6 +224,15 @@ async function paired(settings) {
 }`:''}
 window.runIncident=async (fixtures,scenario)=>{
   ${fairyScenario?`
+  if(scenario==='fairy-combined-replay') {
+    const results=[];
+    for(const [name,arm] of Object.entries(fixtures.arms)) {
+      for(const seed of fixtures.seeds) for(const [index,fixture] of fixtures.positions.entries())
+        results.push({...await play(fixture,seed,fixture.decisions.length,false,'fairy',createBrowserAiWorker,arm.profile,arm.verify),
+          arm:name,fixture:index,seed});
+    }
+    return results;
+  }
   if(scenario==='fairy-tactics') {
     const results=[];
     for(const [index,fixture] of fixtures.positions.entries()) for(const seed of fixtures.seeds) for(const verify of fixtures.modes)
@@ -320,6 +335,25 @@ const waitFor=async operation=>{
 try {
   const port=await waitFor(()=>{try{return readFileSync(join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0];}catch{return;}});
   const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+  const browserInfo=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();
+  async function readCpu() {
+    if(!browserInfo.webSocketDebuggerUrl) return;
+    const connection=new WebSocket(browserInfo.webSocketDebuggerUrl);
+    try {
+      return await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('Browser CPU snapshot timed out')),3000);
+        connection.onopen=()=>connection.send(JSON.stringify({id:1,method:'SystemInfo.getProcessInfo'}));
+        connection.onmessage=({data})=>{
+          const reply=JSON.parse(data);
+          if(reply.id!==1) return;
+          clearTimeout(timer);
+          resolve(reply.result?.processInfo);
+        };
+        connection.onerror=()=>{clearTimeout(timer);reject(Error('Browser CPU snapshot unavailable'));};
+      });
+    } catch { return; }
+    finally {connection.close();}
+  }
   socket=new WebSocket(pages.find(page=>page.type==='page').webSocketDebuggerUrl);
   await new Promise((done,reject)=>{socket.onopen=done;socket.onerror=reject;browser.once('error',reject);});
   const calls=new Map(),errors=[];
@@ -361,7 +395,12 @@ try {
   await rpc('Page.navigate',{url});
   await waitFor(()=>evaluate('typeof window.runIncident === "function"'));
   const profiles=(process.env.FAIRY_PROFILES??'baseline,extra,expanded,proportional').split(',');
-  const input=scenario==='fairy-tactics'?{positions:process.env.FAIRY_TACTICAL_ARCHIVE==='1'
+  const armName=process.env.FAIRY_ARM??'D', opponentName=process.env.FAIRY_OPPONENT_ARM??'A';
+  if(combined&&(!Object.hasOwn(arms,armName)||!Object.hasOwn(arms,opponentName))) throw Error('Expected arms A, B, C, or D');
+  const input=scenario==='fairy-combined-replay'?{
+    positions:[rejectedOpening,...tacticalFixtures],arms:process.env.FAIRY_ARM?{[armName]:arms[armName]}:arms,
+    seeds:(process.env.FAIRY_SEEDS??'2,7,12,17,29').split(',').map(Number),
+  }:scenario==='fairy-tactics'?{positions:process.env.FAIRY_TACTICAL_ARCHIVE==='1'
     ? fixtures.map(fixture=>({...fixture,decisions:fixture.decisions.filter(([ply])=>[2,30,48,66,88].includes(ply))}))
     : tacticalFixtures,
     seeds:(process.env.FAIRY_SEEDS??'2,7,12').split(',').map(Number),
@@ -372,14 +411,20 @@ try {
     profiles:process.env.FAIRY_PROFILES?profiles:['baseline']}:fairyScenario&&scenario!=='fairy-positions'?{
     seeds:(process.env.FAIRY_SEEDS??(scenario==='fairy-smoke'?'411':'411,772')).split(',').map(Number),
     limit:Number(process.env.FAIRY_PLIES??(scenario==='fairy-smoke'?10:100)),
-    rival:sameFairy?'fairy':rival,concealment:concealmentScenario,verify:scenario==='fairy-tactical-match',
+    rival:sameFairy||rival==='previous'?'fairy':rival,concealment:concealmentScenario,verify:scenario==='fairy-tactical-match',
+    ownArm:combined?{...arms[armName],name:armName}:undefined,
+    rivalArm:combined&&sameFairy?{...arms[opponentName],name:opponentName}:undefined,
     smoke:scenario==='fairy-smoke',profile:process.env.FAIRY_PROFILE,
   }:fixtures;
+  const cpuBefore=combined?await readCpu():undefined;
   const games=await evaluate(`window.runIncident(${JSON.stringify(input)},${JSON.stringify(scenario)})`,true);
+  const cpuAfter=combined?await readCpu():undefined;
+  const cpuSeconds=cpuBefore&&cpuAfter?cpuAfter.reduce((sum,process)=>
+    sum+Math.max(0,process.cpuTime-(cpuBefore.find(previous=>previous.id===process.id)?.cpuTime??0)),0):undefined;
   const variant=join(buildRoot,'ai','fairy','vendor','fairy-schrodinger.wasm');
   const fairyWasmSha256=fairyScenario?createHash('sha256').update(readFileSync(variant)).digest('hex'):undefined;
   const record=JSON.stringify({ref,scenario,throttle,rivalRef:sameFairy?commit:fairyScenario?references[rival]:undefined,
-    fairyWasmSha256,network,errors,games});
+    fairyWasmSha256,network,errors,cpuSeconds,games});
   if(output) writeFileSync(output,record+'\n');
   else console.log(record);
   const decisions=games.flatMap(game=>game.outputs);

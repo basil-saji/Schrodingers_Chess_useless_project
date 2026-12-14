@@ -2,7 +2,7 @@ import type {AiSearchReport, BeliefState, PublicState} from '../game/engine';
 import type {BackendName} from './fairy/search';
 import type {FairyPreset} from './fairy/config';
 
-export const AI_WORKER_PROTOCOL = 5;
+export const AI_WORKER_PROTOCOL = 6;
 export const workerClock = () => (Number.isFinite(performance.timeOrigin)
   ? performance.timeOrigin : Date.now() - performance.now()) + performance.now();
 export type WorkerBuild = {commit:string; engine:string; worker:string};

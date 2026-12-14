@@ -6,5 +6,6 @@ export const fairyPresets = {
 } as const;
 
 export type FairyPreset=keyof typeof fairyPresets;
-export const defaultFairyPreset:FairyPreset='baseline';
+export const defaultFairyPreset:FairyPreset='expanded';
+export const defaultTacticalVerification=true;
 export const fairyPreset=(name?:FairyPreset)=>name&&Object.hasOwn(fairyPresets,name)?fairyPresets[name]:fairyPresets[defaultFairyPreset];

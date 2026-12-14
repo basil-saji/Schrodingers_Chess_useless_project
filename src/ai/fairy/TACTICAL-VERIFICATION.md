@@ -1,5 +1,7 @@
 # Tactical verification experiment
 
+This is the original three-world experiment. See [the production search report](PRODUCTION-SEARCH.md) for the current default and combined benchmark.
+
 The experiment runs after the normal cross-world search. It checks up to three competitive candidates with a shared 45 ms allowance inside the existing 1,800 ms decision deadline. It uses the existing public geometry and royal-safety model, inventory constraints, public observations and pinned Fairy worker. It sends no extra UCI searches, gives the directed worlds no representative weight, and leaves concealment independent.
 
 - A suspected capture must pass the referee in a compatible hypothetical position. The verifier discounts material loss by an available legal recapture and compares the loss with the immediate replies already available in the representative worlds. It can also find an immediate opposing win.
@@ -63,4 +65,4 @@ FAIRY_SEEDS=411 FAIRY_PLIES=110 node ai/replayWorkerIncident.mjs working fairy-t
 FAIRY_SEEDS=29 FAIRY_PLIES=95 node ai/replayWorkerIncident.mjs working fairy-tactical-match 1 /tmp/tactical-match-29.json
 ```
 
-For an opt-in production smoke test, build with `VITE_FAIRY_TACTICAL_VERIFICATION=1` and run `FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION=1 node ai/fairy/browserSmoke.mjs ../dist normal`.
+To smoke-test the current build with verification explicitly disabled, build with `VITE_FAIRY_TACTICAL_VERIFICATION=0` and run `FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION=0 node ai/fairy/browserSmoke.mjs ../dist normal`.

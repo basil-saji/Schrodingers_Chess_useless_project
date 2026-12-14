@@ -135,7 +135,7 @@ export function App() {
       ? {...workerFallbackReport('ERROR_FALLBACK',0),termination:readiness.message,
         diagnostics:{workerExecution:{stage:'startup',failure:readiness,ready:false,runtime:navigator.userAgent,recovered:false,checkpoint:false}}}
       : await aiWorker.request(publicState,currentBeliefs,started,SEARCH_EXPLANATIONS_ENABLED,undefined,backend,epoch,
-        import.meta.env.VITE_FAIRY_CONCEALMENT==='1',undefined,import.meta.env.VITE_FAIRY_TACTICAL_VERIFICATION==='1');
+        import.meta.env.VITE_FAIRY_CONCEALMENT==='1',undefined,import.meta.env.VITE_FAIRY_TACTICAL_VERIFICATION!=='0');
     if (epoch!==epochRef.current || !analysis) return;
     const applyStarted=performance.now();
     const accepted=applyAiIntent(current,publicState,analysis.finalCandidateScores.map(item=>item.move),currentBeliefs);

@@ -11,7 +11,7 @@ const [directory,mode='normal']=process.argv.slice(2);
 if(!directory||!['normal','slow','offline','recovery','drain'].includes(mode))
   throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain]');
 const expectConcealment=process.env.FAIRY_SMOKE_EXPECT_CONCEALMENT==='1';
-const expectVerification=process.env.FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION==='1';
+const expectVerification=process.env.FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION!=='0';
 const active=resolve(directory);
 const urlPromise=()=> 'http://127.0.0.1:'+server.address().port+'/';
 const mime = {'.js':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json',
@@ -207,8 +207,8 @@ async function run() {
       throw Error('The production concealment setting did not match the test configuration');
     if(output.includes('"verification":{')!==expectVerification)
       throw Error('The production tactical verification setting did not match the test configuration');
-    const [,budget]=/budget configured\/effective\/grace\/watchdog 1800\/([\d.]+)/.exec(output)??[];
-    if(Number(budget)<1650||!budget) throw Error('First move lost search time to startup');
+    const [,budget]=/budget configured\/effective\/grace\/watchdog 2500\/([\d.]+)\/[^/]+\/2615 ms/.exec(output)??[];
+    if(Number(budget)<2350||!output.includes('"targetWorlds":5')) throw Error('Production Fairy budget or world target was not applied');
     games.push({ai:humanWhite?'black':'white',budget:Number(budget),
       applied:/applied engine ([\w-]+)/.exec(output)?.[1],
       startupMs:Number(/WASM startup ([\d.]+)/.exec(output)?.[1]),

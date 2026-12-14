@@ -4,7 +4,7 @@ import {inspectMemory} from '../beliefMemory';
 import {adaptWorld, fromUci, toUci, type ResolvedPosition} from './position';
 import {fairyVersion, type createUciEngine, type UciAnalysis, type UciLine} from './uci';
 import {movementDisclosure} from './concealment';
-import {fairyPreset} from './config';
+import {defaultTacticalVerification,fairyPreset} from './config';
 import {fairySafetyAlternatives, screenFairyRoots} from './royalSafety';
 import {assessMate,verifyTacticalCandidate,type MateAssessment,type TacticalCandidate,type TacticalRun} from './tacticalVerification';
 
@@ -19,6 +19,7 @@ export type FairyRun={
   capturedRoyalExclusions?:number;
   discovery:number; crossWorld:number; rootChecks:number;
   targetWorlds?:number; budgetMs?:number; analysisMs?:number; candidateCoverage?:number; ranked?:string[];
+  discoveryMs?:number; evaluationMs?:number; singleWorldPass?:boolean;
   royalScreen?:{ms:number; screened:number; probes:number; candidates:{move:string; coverage:number; risk?:number;
     method?:string; threats:string[]; stressIllegal:number; targetedLegal:boolean}[]};
   alternatives?:{move:string; source:'representative'|'targeted'|'public geometry'}[];
@@ -41,7 +42,9 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
     const preset=fairyPreset(options.fairyPreset);
     const budget=options.timeBudgetMs??preset.budgetMs;
     const deadline=started+budget;
-    const finishAt=deadline-Math.max(280,Math.round(budget*.12));
+    // This reserve covers late UCI delivery, tactical verification and report
+    // finalization, or a short referee-safe recovery if the worker fails.
+    const finishAt=deadline-265;
     // Keep the native allocation small. A busy worker may deliver bestmove
     // late, so let it drain inside the turn reserve and rebalance later slots.
     const replyBy=(allocation:number)=>Math.min(allocation+150,deadline-135);
@@ -126,7 +129,9 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       if(engine.startupMs===undefined) return fallback('Fairy-Stockfish was not prepared before the decision','initialization');
       run.startupMs=engine.startupMs;
 
-      const positions=[...trials.values()];
+      const positions=[...trials.values()].sort((a,b)=>b.occurrences-a.occurrences);
+      const singleWorld=positions.length===1;
+      run.singleWorldPass=singleWorld;
       options.progress?.('generation');
       for(const {position} of positions) {
         checkCancelled();
@@ -144,8 +149,21 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
       run.royalScreen={ms:performance.now()-screenStarted,screened:safety.screened,probes:safety.probes,candidates:[]};
       const candidateMoves=new Set<string>();
       const worldLeaders=new Set<string>();
-      const proven=new Set(sharedRoots);
-      const discoveryEnd=performance.now()+Math.max(0,finishAt-performance.now())*.38;
+      const proven=new Set<string>();
+      const proofEnd=performance.now()+12;
+      for(const uci of sharedRoots) {
+        if(performance.now()>=proofEnd) break;
+        if(positions.every(({state,position})=>applyMove(state,position.legal.get(uci)!)?.winner===view.turn))
+          proven.add(uci);
+      }
+      const discoveryStarted=performance.now();
+      const discover=singleWorld?[]:positions.length<=3?positions:[positions[0],...positions.slice(1)
+        .sort((a,b)=> {
+          const overlap=(trial:Trial)=>[...trial.position.legal.keys()].filter(move=>positions[0].position.legal.has(move)).length/
+            Math.max(trial.position.legal.size,positions[0].position.legal.size);
+          return overlap(a)-overlap(b)||b.occurrences-a.occurrences;
+        }).slice(0,2)];
+      const discoveryEnd=discoveryStarted+Math.max(0,finishAt-discoveryStarted)*(positions.length>3?.30:.28);
       let nodes=0;
       const recordAnalysis=({lines,drainMs}:UciAnalysis)=>{
         nodes+=Math.max(0,...lines.map(line=>line.nodes));
@@ -154,10 +172,10 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
           run.maxReplyDrainMs=Math.max(run.maxReplyDrainMs??0,drainMs);
         }
       };
-      for(const [index,{position,state}] of positions.entries()) {
+      for(const [index,{position}] of discover.entries()) {
         checkCancelled();
-        const end=performance.now()+(discoveryEnd-performance.now())/(positions.length-index);
-        if(end-performance.now()<45) return fallback('Fairy-Stockfish candidate discovery did not finish','budget');
+        const end=performance.now()+(discoveryEnd-performance.now())/(discover.length-index);
+        if(end-performance.now()<65) break; // Go straight to evaluation with the public shortlist.
         const searchStarted=performance.now();
         const analysis=await engine.analyze(position,end,[],Math.min(2,position.legal.size),replyBy(end));
         run.analysisMs!+=performance.now()-searchStarted;
@@ -166,34 +184,33 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         recordAnalysis(analysis);
         worldLeaders.add(analysis.best);
         for(const line of analysis.lines) if(position.legal.has(line.pv[0])) candidateMoves.add(line.pv[0]);
-        for(const uci of proven) {
-          if(performance.now()>=discoveryEnd) {proven.clear();break;}
-          const move=position.legal.get(uci);
-          const reply=move&&applyMove(state,move);
-          if(reply?.status!=='over'||reply.winner!==view.turn) proven.delete(uci);
-        }
       }
-      const safer=[...safety.roots.keys()].filter(move=>safety.roots.get(move)!.coverage>0).sort(safety.compare).slice(0,2);
-      const common=[...new Set([...proven,...worldLeaders,...safer,...candidateMoves,...safety.emergency])]
-        .filter(move=>safety.roots.get(move)?.coverage).slice(0,Math.min(8,positions.length+4));
-      if(!common.length) return fallback('No legal candidate in representative worlds','coverage');
+      run.discoveryMs=performance.now()-discoveryStarted;
+      const safer=[...safety.roots.keys()].filter(move=>safety.roots.get(move)!.coverage>0).sort(safety.compare);
+      const common=singleWorld?[]:[...new Set([...proven,...worldLeaders,...safer.slice(0,2),...candidateMoves,...safety.emergency,...safer])]
+        .filter(move=>safety.roots.get(move)?.coverage).slice(0,6);
+      // Keep a root for each trial even if its legal set is disjoint.
+      if(!singleWorld) for(const {position} of positions) {
+        if(!common.some(move=>position.legal.has(move))) common.push(safer.find(move=>position.legal.has(move))!);
+      }
       options.progress?.('search');
+      const evaluationStarted=performance.now();
       const evaluations:Map<string,UciLine>[]=[];
       for(const [index,{position,state}] of positions.entries()) {
         checkCancelled();
-        const legal=common.filter(move=>position.legal.has(move));
-        if(!legal.length) {evaluations.push(new Map());continue;}
+        const legal=singleWorld?[]:common.filter(move=>position.legal.has(move));
         const end=performance.now()+(finishAt-performance.now())/(positions.length-index);
         if(end-performance.now()<45) return fallback('Fairy-Stockfish cross-world allocation expired','budget');
         const searchStarted=performance.now();
-        const analysis=await engine.analyze(position,end,legal,legal.length,replyBy(end));
+        const analysis=await engine.analyze(position,end,legal,singleWorld?Math.min(5,position.legal.size):legal.length,replyBy(end));
         run.analysisMs!+=performance.now()-searchStarted;
-        if(!legal.includes(analysis.best)) return fallback('Fairy-Stockfish returned a move outside the constrained roots','invalid-result');
+        if(!(singleWorld?position.legal.has(analysis.best):legal.includes(analysis.best)))
+          return fallback('Fairy-Stockfish returned a move outside the constrained roots','invalid-result');
         run.crossWorld++;
         recordAnalysis(analysis);
         const map=new Map<string,UciLine>();
         for(const line of analysis.lines) {
-          if(!legal.includes(line.pv[0])) continue;
+          if(!(singleWorld?position.legal.has(line.pv[0]):legal.includes(line.pv[0]))) continue;
           let replay:GameState|null=state;
           const pv:string[]=[];
           for(const token of line.pv) {
@@ -215,8 +232,13 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
             map.set(pv[0],{...line,score,pv});
           }
         }
+        if(singleWorld) {
+          for(const move of proven) map.set(move,{score:{kind:'mate',value:1},depth:0,nodes:0,pv:[move]});
+          common.push(...map.keys());
+        }
         evaluations.push(map);
       }
+      run.evaluationMs=performance.now()-evaluationStarted;
       const weights=positions.map(trial=>trial.occurrences/worlds.length);
       const ranking=common.flatMap(move=>{
         const applicable=positions.flatMap(({position},i)=>position.legal.has(move)?[i]:[]);
@@ -238,7 +260,7 @@ export function fairyBackend(engine:ReturnType<typeof createUciEngine>):Decision
         trials:item.applicable.map((index,i)=>({state:positions[index].state,weight:weights[index],line:item.scores[i]})),
       });
       const penalties=new Map<string,number>();
-      if(options.tacticalVerification) {
+      if(options.tacticalVerification??defaultTacticalVerification) {
         const begin=performance.now();
         const end=Math.min(deadline-65,begin+45);
         const previous=ranking[0];

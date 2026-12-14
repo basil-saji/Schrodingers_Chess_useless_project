@@ -74,6 +74,20 @@ describe('browser AI worker protocol',()=>{
         workerExecution:{failure:{kind:'deadline'}}});
     });
 
+  it('gives an unconfigured Fairy request the production deadline and verifier',async()=>{
+    const client=createBrowserAiWorker();
+    const pending=client.request(view,beliefs,performance.now(),true,12,'fairy');
+    const worker=FakeWorker.instances[0];
+    worker.ready();
+    expect(worker.requests[0].tacticalVerification).toBe(true);
+    expect(worker.requests[0].softDeadline-(performance.timeOrigin+performance.now())).toBeCloseTo(2500,-2);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(116);
+    expect((await pending)?.diagnostics).toMatchObject({configuredBudgetMs:2500,watchdogMs:2615,
+      workerExecution:{failure:{kind:'deadline'}}});
+  });
+
   it('waits for actual UCI readiness and reuses the worker after cancelling a game',async()=>{
     const client=createBrowserAiWorker();
     const warming=client.prepareFairy();

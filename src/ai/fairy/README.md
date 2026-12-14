@@ -12,9 +12,9 @@ The official WASM port is pinned to `718ebc6801702408f6650598cc52bcf87946696c`. 
 
 ## Browser integration
 
-The existing memory, joint posterior and sampled-world generator run in the AI worker. The adapter uses resolved movement powers from each hypothetical world and reconstructs the reversible suffix for repetition. It sends no referee secrets to Fairy-Stockfish. The scheduler uses up to three representative worlds, discovers common candidates with MultiPV, and evaluates them with constrained root searches in each distinct world. Duplicate samples retain their probability mass, and the decision uses the weighted scores and downside risk. The referee applies a legal ranked intent at the end.
+The existing memory, joint posterior and sampled-world generator run in the AI worker. The adapter uses resolved movement powers from each hypothetical world and reconstructs the reversible suffix for repetition. It sends no referee secrets to Fairy-Stockfish. The scheduler targets five representative worlds, uses MultiPV for candidate discovery, and evaluates legal candidates across distinct worlds. A single distinct position receives one MultiPV search. Duplicate samples retain their probability mass, and the decision uses the weighted scores and downside risk. The referee applies a legal ranked intent at the end.
 
-The landing page prewarms Fairy. The worker signals Fairy readiness after it verifies the WASM build identity, loads the Schrödinger variant, disables NNUE and receives UCI `readyok`. Play can start while preparation runs. The first AI decision starts its 1,800 ms clock after readiness and includes sampling, discovery, evaluation and bounded recovery. One failed preparation is retried. The match displays its preparation status and identifies emergency decisions.
+The landing page prewarms Fairy. The worker signals Fairy readiness after it verifies the WASM build identity, loads the Schrödinger variant, disables NNUE and receives UCI `readyok`. Play can start while preparation runs. The first AI decision starts its 2,500 ms clock after readiness and includes sampling, discovery, evaluation, verification and bounded recovery. One failed preparation is retried. The match displays its preparation status and identifies emergency decisions.
 
 Rematches keep the WASM instance and clear the UCI game state and sampled posterior before searching. Cancelling a turn invalidates its request while any native timed command finishes. The worker drains `bestmove` before issuing another search and retires unresponsive sessions. Single-threaded native search uses `movetime`. The scheduler allows up to 150 ms after a command's allocation to drain a delayed reply, staying within the turn budget and rebalancing later slots. Debug exports record Fairy readiness, recovery, late replies, effective budget, search coverage, requested and applied engine, and fallback reason. The PWA caches a matching content-hashed loader and WASM pair for offline startup.
 
@@ -24,11 +24,11 @@ The experiment defaults to off. Set `VITE_FAIRY_CONCEALMENT=1` for an opt-in dev
 
 ### Royal safety and search presets
 
-The [royal-safety report](ROYAL-SAFETY.md) documents the recorded F7→F6 rejection, the new candidate policy, four matched budget presets and browser match results. Singleplayer uses the internal 3-world, 1,800 ms default. The larger presets are available to the benchmark harness.
+The [royal-safety report](ROYAL-SAFETY.md) documents the recorded F7→F6 rejection and the candidate policy. Singleplayer targets five representative draws at 2,500 ms. Equivalent positions share their search and retain their sample weight. The three-world, 1,800 ms compatibility preset remains available internally. See the [production benchmark](PRODUCTION-SEARCH.md) for the combined configuration.
 
 ### Tactical verification experiment
 
-Tactical verification is off by default. Set `VITE_FAIRY_TACTICAL_VERIFICATION=1` before building or starting the dev server to enable it. It checks promising moves using legal replies in additional evidence-consistent worlds, and records sampled mate confidence, defender witnesses and ranking adjustments in Game Debug Export. Concealment remains independent and off by default. See the [tactical verification report](TACTICAL-VERIFICATION.md) for replay and A/B results.
+Tactical verification is on by default. Set `VITE_FAIRY_TACTICAL_VERIFICATION=0` before building or starting the dev server to disable it. It checks promising moves using legal replies in additional evidence-consistent worlds, and records sampled mate confidence, defender witnesses and ranking adjustments in Game Debug Export. Concealment remains independent and off by default. See the [tactical verification report](TACTICAL-VERIFICATION.md) for the original three-world experiment.
 
 ## Build and test
 
