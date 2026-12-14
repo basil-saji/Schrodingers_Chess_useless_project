@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 
 const url = process.env.SUPABASE_TEST_URL;
-const key = process.env.SUPABASE_TEST_KEY;
+let key = process.env.SUPABASE_TEST_KEY;
 assert(url && key, 'Set SUPABASE_TEST_URL and SUPABASE_TEST_KEY for a disposable project');
 const headers = { apikey: key, authorization: 'Bearer ' + key, 'content-type': 'application/json' };
 async function call(body) {
@@ -21,6 +21,19 @@ function privateView(view, side) {
   }
 }
 const seat = ({ gameId, token }) => ({ gameId, token });
+const health = await call({ action: 'health' });
+assert.equal(health.status, 200);
+const { browserKey, ...protocolHealth } = health.data;
+assert.deepEqual(protocolHealth, {
+  apiProtocol: 3, databaseProtocol: 3, ready: true,
+  actions: ['create','join','state','move','resign','close','draw-offer','draw-accept','draw-decline','draw-withdraw'],
+});
+if (typeof browserKey === 'string') {
+  assert(browserKey.startsWith('sb_publishable_') || JSON.parse(Buffer.from(browserKey.split('.')[1], 'base64url')).role === 'anon');
+  key = browserKey;
+  headers.apikey = key;
+  headers.authorization = 'Bearer ' + key;
+}
 const attempt = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
 const create = { action: 'create', attempt: attempt() };
 const created = await call(create);
@@ -75,7 +88,7 @@ try {
   assert.equal(accepted.stateVersion, front.stateVersion + 1);
   await waitForNotice(accepted.stateVersion);
   assert.deepEqual(await call({ action: 'state', ...seat(white), knownVersion: accepted.stateVersion }), {
-    status: 200, data: { unchanged: true, stateVersion: accepted.stateVersion },
+    status: 200, data: { unchanged: true, stateVersion: accepted.stateVersion, apiProtocol: 3 },
   });
   await client.removeChannel(channel);
   const offer = await call({
@@ -98,6 +111,7 @@ try {
   console.log('Deployed multiplayer integration passed');
 } finally {
   await client.removeChannel(channel);
+  client.realtime.disconnect();
 }
 
 function waitFor(setup) {
@@ -108,7 +122,11 @@ function waitFor(setup) {
 }
 async function waitForNotice(version) {
   const check = () => notices.some(payload => {
-    assert.deepEqual(Object.keys(payload), ['version']);
+    assert(Object.keys(payload).every(field => field === 'version' || field === 'id'));
+    if (Object.hasOwn(payload, 'id')) {
+      assert.match(payload.id, /^[0-9a-f-]{36}$/);
+      assert.notEqual(payload.id, white.gameId);
+    }
     return payload.version === version;
   });
   if (!check()) await waitFor(done => { observe = () => { if (check()) done(); }; });

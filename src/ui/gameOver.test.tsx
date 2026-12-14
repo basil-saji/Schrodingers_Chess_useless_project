@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyMove, createGame, type GameState } from '../game/engine';
 import * as engine from '../game/engine';
 import { App, GameOverReveal } from './App';
 import { MatchView } from './MatchView';
+
+beforeEach(() => history.replaceState(null, '', '/'));
 
 // @ts-expect-error test act environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

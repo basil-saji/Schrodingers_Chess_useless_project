@@ -4,3 +4,4 @@ dist/
 .env.local
 engineUpgrade.md
 implementation_plan_phase_1.md
+/supabase/.temp/

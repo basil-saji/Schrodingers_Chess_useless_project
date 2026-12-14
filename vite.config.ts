@@ -1,6 +1,7 @@
 import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { multiplayerProtocol } from './src/multiplayer/protocolVersion.ts';
 import { buildProvenance } from './src/ai/buildProvenance.mjs';
 
 const build = buildProvenance();
@@ -16,7 +17,7 @@ export default defineConfig({
       generateBundle() {
         for (const asset of build.fairySource) this.emitFile({type:'asset',fileName:'fairy-source/'+asset.name,source:asset.bytes});
         this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify({
-          ...build.identity, branch: build.branch,
+          ...build.identity, branch: build.branch, multiplayerProtocol,
         })});
       },
     },

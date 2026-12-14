@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
-import { loadSeat } from '../multiplayer/api';
+import type { MultiplayerSession } from '../multiplayer/api';
+import { roomPath, useAppPath } from './appPath';
 import { MultiplayerGame } from './MultiplayerGame';
 import { MatchMoveTable, MatchOutcome, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
@@ -31,7 +32,11 @@ export function App() {
     try { return localStorage.getItem('schrodinger-sound-muted') === 'true'; }
     catch { return false; }
   });
-  const [screen,setScreen] = useState<'landing'|'game'|'over'|'multiplayer'>(() => loadSeat() ? 'multiplayer' : 'landing');
+  const { path, navigate } = useAppPath();
+  const [singleScreen, setScreen] = useState<'game' | 'over'>('game');
+  const roomId = path.startsWith('/multi/') ? path.slice('/multi/'.length) : undefined;
+  const screen = path === '/single' ? singleScreen : path === '/multi' || roomId !== undefined ? 'multiplayer' : 'landing';
+  const [enteredRoom, setEnteredRoom] = useState<MultiplayerSession>();
   const [showResult,setShowResult] = useState(false);
   const [game,setGame] = useState<GameState|null>(null);
   const [playerSide,setPlayerSide] = useState<Side>('white');
@@ -72,7 +77,7 @@ export function App() {
     </button>
   );
 
-  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen('landing'); };
+  const exitToMenu = () => { setEnteredRoom(undefined); navigate('/'); };
   const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
   useEffect(() => {
     mountedRef.current = true;
@@ -103,6 +108,7 @@ export function App() {
     if (next.reason === 'Forfeit') setScreen('over');
   };
   const start = () => {
+    navigate('/single');
     sound.unlock(); sound.play('start'); epochRef.current += 1; aiWorker.cancelTurn();
     setShowResult(false);
     const next = createGame();
@@ -201,6 +207,26 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    const clearEntry = () => setEnteredRoom(undefined);
+    window.addEventListener('popstate', clearEntry);
+    return () => window.removeEventListener('popstate', clearEntry);
+  }, []);
+  useEffect(() => {
+    if (path === '/single' && !game) {
+      const timer = window.setTimeout(start, 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (path !== '/single' && game) {
+      epochRef.current += 1;
+      aiWorker.cancelTurn();
+      setThinking(false);
+      setShowResult(false);
+      setGame(null);
+      setScreen('game');
+    }
+  }, [path, game]);
+
   if (screen === 'landing') return (
     <main className="match-home">
       <div className="home-arena">
@@ -219,7 +245,7 @@ export function App() {
             <button type="button" className="match-home-primary game-button game-button-primary" onClick={start}>
               <ChessPiece type="knight" side="white" /><span><strong>SINGLEPLAYER</strong><small>Play against the computer</small></span><b aria-hidden="true">›</b>
             </button>
-            <button type="button" className="match-home-secondary game-button" onClick={() => setScreen('multiplayer')}>
+            <button type="button" className="match-home-secondary game-button" onClick={() => navigate('/multi')}>
               <ChessPiece type="rook" side="white" /><span><strong>MULTIPLAYER</strong><small>Play a friend with a room code</small></span><b aria-hidden="true">›</b>
             </button>
           </div>
@@ -232,7 +258,12 @@ export function App() {
       </div>
     </main>
   );
-  if (screen === 'multiplayer') return <MultiplayerGame onExit={exitToMenu} playSound={sound.play} soundControl={soundControl} />;
+  if (screen === 'multiplayer') return <MultiplayerGame key={roomId ?? 'lobby'} roomId={roomId}
+    initialSession={enteredRoom?.gameId === roomId ? enteredRoom : undefined}
+    onOpenRoom={id => { setEnteredRoom(undefined); navigate(roomPath(id)); }}
+    onEnterRoom={next => { setEnteredRoom(next); navigate(roomPath(next.gameId), roomId !== undefined); }}
+    onLobby={() => { setEnteredRoom(undefined); navigate('/multi'); }}
+    onExit={exitToMenu} playSound={sound.play} soundControl={soundControl} />;
   if (!game || !opening) return null;
   if (screen === 'over') return (
     <GameOverReveal game={game} playerSide={playerSide} initialView={game.reason === 'Forfeit' ? 'reveal' : 'final'}

@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/single", "destination": "/index.html" },
+    { "source": "/multi", "destination": "/index.html" },
+    { "source": "/multi/:roomId", "destination": "/index.html" }
+  ]
+}

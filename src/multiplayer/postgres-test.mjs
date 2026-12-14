@@ -122,5 +122,13 @@ assert.equal((await sql("select * from fair_join('KKKKK','late')"))[0].id, null)
 await db.exec('set role anon');
 await assert.rejects(read('white-v2', 0), /permission denied/);
 await db.exec('reset role');
+const health = await readFile(new URL('../../supabase/migrations/20261214000300_fair_protocol_health.sql', import.meta.url), 'utf8');
+await db.exec(health);
+assert.deepEqual(await sql('select fair_protocol_health() as version'), [{ version: 3 }]);
+await db.exec('alter table fair_rooms disable trigger fair_version');
+assert.deepEqual(await sql('select fair_protocol_health() as version'), [{ version: null }]);
+await db.exec('alter table fair_rooms enable trigger fair_version; set role anon');
+await assert.rejects(sql('select fair_protocol_health()'), /permission denied/);
+await db.exec('reset role');
 console.log('PostgreSQL migration, mutations, permissions, and cleanup passed (local PostgreSQL WASM)');
 await db.close();

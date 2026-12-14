@@ -2,12 +2,21 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.8";
 import { applyMove, createGame, type GameState, type Side } from "../../../src/game/engine.ts";
 import { compactBoard, multiplayerView } from "../../../src/multiplayer/privateView.ts";
-import { readMultiplayerRequest } from "../../../src/multiplayer/protocol.ts";
+import { isBrowserApiKey, multiplayerActions, multiplayerDatabaseProtocol, multiplayerProtocol, readMultiplayerRequest } from "../../../src/multiplayer/protocol.ts";
 
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+function browserApiKey() {
+  try {
+    const named = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}")?.default;
+    if (typeof named === "string" && named.startsWith("sb_publishable_") && isBrowserApiKey(named)) return named;
+  } catch { /* Local and legacy runtimes may only have the anon key. */ }
+  const anon = Deno.env.get("SUPABASE_ANON_KEY");
+  return isBrowserApiKey(anon) ? anon : undefined;
+}
+
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +34,7 @@ const issue = async (scope: string, attempt: string) => hex(new Uint8Array(
   await crypto.subtle.sign("HMAC", await issuanceKey, new TextEncoder().encode("fair-seat:" + scope + ":" + attempt)),
 ));
 const code = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), byte => alphabet[byte & 31]).join("");
-const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { headers, status });
+const reply = (value: object, status = 200) => new Response(JSON.stringify({ ...value, apiProtocol: multiplayerProtocol }), { headers, status });
 const denied = () => reply({ error: "Invalid or expired seat credential." }, 401);
 const conflict = () => reply({ error: "The room changed. Review the latest position and try again." }, 409);
 
@@ -61,6 +70,10 @@ Deno.serve(async request => {
   const body = await readMultiplayerRequest(request);
   if (!body) return reply({ error: "Invalid multiplayer request." }, 400);
   try {
+    if (body.action === "health") {
+      const databaseProtocol = await rpc("fair_protocol_health", {}).catch(() => null);
+      return reply({ databaseProtocol, ready: databaseProtocol === multiplayerDatabaseProtocol, actions: multiplayerActions, browserKey: browserApiKey() });
+    }
     if (body.action === "create" || body.action === "join") {
       // The global bucket bounds database work even if a proxy header is spoofable.
       const scope = body.action;

@@ -3,9 +3,11 @@ import type { Move, Square } from '../game/engine.ts';
 type Seat = { gameId: string; token: string };
 type Mutation = Seat & { requestId: string; expectedVersion: number };
 type Intent = Pick<Move, 'from' | 'to' | 'promotion'>;
-const roomActions = ['resign', 'close', 'draw-offer', 'draw-accept', 'draw-decline', 'draw-withdraw'] as const;
+export { multiplayerProtocol, multiplayerDatabaseProtocol } from './protocolVersion.ts';
+export const roomActions = ['resign', 'close', 'draw-offer', 'draw-accept', 'draw-decline', 'draw-withdraw'] as const;
 export type RoomAction = typeof roomActions[number];
-export type MultiplayerRequest = { action: 'create'; attempt: string } | { action: 'join'; joinCode: string; attempt: string } |
+export const multiplayerActions = ['create', 'join', 'state', 'move', ...roomActions] as const;
+export type MultiplayerRequest = { action: 'health' } | { action: 'create'; attempt: string } | { action: 'join'; joinCode: string; attempt: string } |
   (Seat & { action: 'state'; knownVersion?: number }) |
   (Mutation & ({ action: 'move'; move: Intent } | { action: RoomAction }));
 
@@ -13,6 +15,18 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const token = /^[0-9a-f]{64}$/;
 const matches = (value: unknown, pattern: RegExp): value is string =>
   typeof value === 'string' && pattern.test(value);
+export const isRoomId = (value: unknown): value is string => matches(value, uuid);
+export const isSeatToken = (value: unknown): value is string => matches(value, token);
+export function isBrowserApiKey(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(value)) return true;
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return false;
+  try {
+    const payload = value.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).role === 'anon';
+  } catch { return false; }
+}
+
 const shape = (value: unknown, keys: string[]): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) &&
   Object.keys(value).every(key => keys.includes(key));
@@ -24,6 +38,7 @@ const promotions = ['queen', 'rook', 'bishop', 'knight'];
 export function parseMultiplayerRequest(value: unknown): MultiplayerRequest | undefined {
   if (!shape(value, ['action', 'joinCode', 'gameId', 'token', 'move', 'requestId', 'knownVersion', 'expectedVersion', 'attempt'])) return;
   const { action, attempt, joinCode, gameId, token: credential, expectedVersion, knownVersion, requestId, move } = value;
+  if (action === 'health' && shape(value, ['action'])) return { action };
   if (action === 'create' && shape(value, ['action', 'attempt']) && matches(attempt, token)) return { action, attempt };
   if (action === 'join' && shape(value, ['action', 'joinCode', 'attempt']) && matches(attempt, token) && matches(joinCode, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/)) {
     return { action, joinCode, attempt };

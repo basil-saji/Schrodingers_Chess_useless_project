@@ -9,7 +9,7 @@ const aiTraffic = [];
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   if (/ai\.worker|fairy-schrodinger/.test(path)) aiTraffic.push(path);
-  const file = path === '/' ? '/index.html' : path;
+  const file = path === '/' || path === '/single' || /^\/multi(?:\/[^/]+)?$/.test(path) ? '/index.html' : path;
   const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
   const stream = createReadStream(process.env.MATCH_TEST_DIST ? resolve(process.env.MATCH_TEST_DIST, '.' + file) : new URL('../../dist' + file, import.meta.url));
   stream.on('error', () => { res.writeHead(404); res.end(); });
@@ -28,7 +28,14 @@ try {
   let version = 0;
   let terminal;
   let offer;
-  let missed = false;
+  let dropVersion;
+  let dropPeer = false;
+  let legacy = true;
+  let creates = 0;
+  let mutations = 0;
+  let expired = false;
+  const protocol = 3;
+  const actions = ['create','join','state','move','resign','close','draw-offer','draw-accept','draw-decline','draw-withdraw'];
   let peerBroadcasts = 0;
   let databaseBroadcasts = 0;
   const moves = [];
@@ -37,7 +44,7 @@ try {
     id: side + '-pawn', side, visual: 'pawn', initialSquare: squares[index],
   }));
   const deliveryMs = [];
-  const gameId = '10000000-0000-4000-8000-000000000001';
+  let gameId = '10000000-0000-4000-8000-000000000001';
   const topic = '20000000-0000-4000-8000-000000000002';
   const frame = (socket, joined, name, payload) => socket.send(JSON.stringify([joined[0], null, joined[2], name, payload]));
   const broadcast = () => {
@@ -53,11 +60,14 @@ try {
         if (typeof message !== 'string') {
           if (message[0] === 3 && message[6] === 1) {
             const payloadOffset = 7 + message.subarray(1, 6).reduce((sum, length) => sum + length, 0);
+            const eventOffset = 7 + message[1] + message[2] + message[3];
+            const event = message.subarray(eventOffset, eventOffset + message[4]).toString('utf8');
             const payload = JSON.parse(message.subarray(payloadOffset).toString('utf8'));
-            assert.deepEqual(Object.keys(payload), ['version']);
+            assert.deepEqual(Object.keys(payload), ['version','side']);
             peerBroadcasts++;
-            if (!missed) for (const [peer, [connection, joined]] of sockets) {
-              if (peer !== index) frame(connection, joined, 'broadcast', { event: 'version', payload });
+            if (event === 'version' && payload.version === dropVersion && dropPeer) { dropPeer = false; return; }
+            for (const [peer, [connection, joined]] of sockets) {
+              if (peer !== index) frame(connection, joined, 'broadcast', { event, payload });
             }
           }
           return;
@@ -73,15 +83,36 @@ try {
       const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       const body = route.request().postDataJSON();
+      if (body.action === 'health') return route.fulfill(legacy
+        ? { headers: cors, status: 401, json: { error: 'Missing game session.' } }
+        : { headers: cors, json: { apiProtocol: protocol, databaseProtocol: protocol, ready: true, actions } });
       if (body.action === 'state') requests[index]++;
+      if (body.action === 'create') {
+        creates++;
+        if (creates > 1) {
+          gameId = '10000000-0000-4000-8000-00000000000' + creates;
+          version = 0;
+          terminal = undefined;
+          offer = undefined;
+          moves.length = 0;
+          squares[0] = roster[0].initialSquare;
+          squares[1] = roster[1].initialSquare;
+        }
+      }
       const side = index === 0 ? 'white' : 'black';
       const before = version;
-      if (body.action === 'join') { version++; broadcast(); }
+      if (body.action === 'join') {
+        if (expired || terminal) return route.fulfill({ headers: cors, status: 404, json: { apiProtocol: protocol, error: 'Room unavailable.' } });
+        version++;
+        dropVersion = version;
+        dropPeer = true;
+      }
       if (body.action === 'move') {
         assert.equal(body.expectedVersion, version);
         squares[index] = body.move.to;
         moves.push({ ...body.move, pieceId: side + '-pawn', version: ++version });
-        if (moves.length !== 2) broadcast(); // The second ply arrives via the peer version notice.
+        if (moves.length !== 2) broadcast();
+        else { dropVersion = version; dropPeer = true; }
       }
       if (body.action === 'draw-offer' || body.action === 'draw-decline' || body.action === 'draw-withdraw') {
         assert.equal(body.expectedVersion, version);
@@ -95,12 +126,20 @@ try {
           : { reason: 'Resignation', winner: side === 'white' ? 'black' : 'white' };
         offer = undefined;
         version++;
-        if (!missed) broadcast();
+        if (body.action === 'draw-accept') broadcast();
+        else { dropVersion = version; dropPeer = true; }
       }
+      if (body.action === 'close') {
+        assert.equal(version, body.expectedVersion);
+        terminal = { status: 'abandoned', reason: 'Room closed' };
+        version++;
+        broadcast();
+      }
+      if (!['state','join','create'].includes(body.action)) mutations++;
       const turn = moves.length % 2 ? 'black' : 'white';
       const view = {
-        gameId, topic, side, joinCode: 'ABCDE', stateVersion: version,
-        status: terminal ? 'finished' : version ? 'active' : 'waiting', ...terminal, drawOffer: offer,
+        apiProtocol: protocol, gameId, topic, side, joinCode: 'ABCDE', stateVersion: version,
+        status: expired ? 'expired' : terminal ? 'finished' : version ? 'active' : 'waiting', ...terminal, drawOffer: offer,
         deadline: '2099-01-01',
         moves: moves.filter(move => move.version > (body.knownVersion ?? body.expectedVersion ?? -1)),
         legalMoves: turn === side && !terminal ? { [side + '-pawn']: [{ row: squares[index].row + (index === 0 ? -1 : 1), col: 4 }] } : {},
@@ -112,7 +151,7 @@ try {
         ...(body.action !== 'state' && { token: index === 0 ? 'a'.repeat(64) : 'b'.repeat(64) }),
       };
       assert(version >= before);
-      await route.fulfill({ headers: cors, json: body.knownVersion === version ? { unchanged: true, stateVersion: version } : view });
+      await route.fulfill({ headers: cors, json: body.knownVersion === version && !expired ? { apiProtocol: protocol, unchanged: true, stateVersion: version } : view });
     });
   }
   const [white, black] = await Promise.all(contexts.map(context => context.newPage()));
@@ -120,8 +159,18 @@ try {
   await Promise.all([white.goto(address + '/?trace-match=1'), black.goto(address + '/?trace-match=1')]);
   for (const page of [white, black]) await page.getByRole('button', { name: /multiplayer/i }).click();
   await white.getByRole('button', { name: 'Create room' }).click();
+  await white.getByRole('alert').filter({ hasText: /incompatible version/ }).waitFor();
+  assert.equal(creates, 0, 'legacy health blocks room creation');
+  legacy = false;
+  await white.getByRole('button', { name: 'Create room' }).click();
+  await white.waitForURL('**/multi/' + gameId + '*');
+  const originalRoom = new URL(white.url()).pathname;
+  assert(!white.url().includes('a'.repeat(64)));
   await white.getByLabel('Room code').waitFor();
   await white.getByText('Live', { exact: true }).waitFor();
+  await white.reload();
+  await white.getByLabel('Room code').waitFor();
+  assert.equal(creates, 1, 'reloading a waiting room never creates a duplicate');
   await white.waitForTimeout(1800);
   const waiting = requests[0];
   const waitingBroadcasts = peerBroadcasts + databaseBroadcasts;
@@ -134,7 +183,7 @@ try {
   await black.getByLabel('Room code').fill('ABCDE');
   await black.getByRole('button', { name: 'Join game' }).click();
   for (const page of [white, black]) await page.getByRole('heading', { name: 'Online match' }).waitFor();
-  await black.waitForTimeout(1800);
+  await black.waitForTimeout(2100);
   const active = requests.slice();
   const activeBroadcasts = peerBroadcasts + databaseBroadcasts;
   await black.clock.install();
@@ -148,6 +197,7 @@ try {
       && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'state');
     await receiver.getByRole('button', { name: 'Refresh room' }).click();
     await refreshed;
+    await receiver.getByText('Room is already up to date.', { exact: true }).waitFor();
     assert(requests[receiver === white ? 0 : 1] > receiveBefore);
     await sender.getByRole('button', { name: new RegExp('^' + from + ',') }).click();
     const started = performance.now();
@@ -168,14 +218,16 @@ try {
   await black.getByRole('button', { name: 'Accept', exact: true }).waitFor({ state: 'hidden' });
 
   await black.getByRole('button', { name: 'Main menu', exact: true }).click();
-  await black.getByRole('button', { name: 'Return to menu', exact: true }).click();
+  await black.waitForURL(url => url.pathname === '/');
   await black.getByRole('button', { name: /multiplayer/i }).click();
+  await black.waitForURL(url => url.pathname === '/multi');
+  await black.getByRole('button', { name: 'Resume match' }).click();
   await black.getByRole('heading', { name: 'Online match' }).waitFor();
   await black.reload();
   await black.getByRole('heading', { name: 'Online match' }).waitFor();
   assert.equal(await black.locator('.multiplayer-board button').count(), 64);
   const blackTab = await contexts[1].newPage();
-  await blackTab.goto(address);
+  await blackTab.goto(address + originalRoom);
   await blackTab.getByText('You \u00b7 black', { exact: true }).waitFor();
 
   if (process.env.MATCH_TEST_DRAW) {
@@ -183,12 +235,15 @@ try {
     await blackTab.getByRole('button', { name: 'Accept', exact: true }).click();
     for (const page of [white, blackTab]) await page.getByRole('heading', { name: 'Draw', exact: true }).waitFor();
   } else {
-    // Drop the terminal room broadcasts and recover through a private refresh.
-    missed = true;
+    const beforeCancel = mutations;
+    await blackTab.getByRole('button', { name: 'Resign', exact: true }).click();
+    const confirmation = blackTab.getByRole('dialog', { name: 'Resign this match?' });
+    assert.deepEqual(await confirmation.getByRole('button').allTextContents(), ['Cancel', 'Confirm resignation']);
+    await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(mutations, beforeCancel);
     await blackTab.getByRole('button', { name: 'Resign', exact: true }).click();
     await blackTab.getByRole('button', { name: 'Confirm resignation' }).click();
     await blackTab.getByRole('heading', { name: 'Opponent wins', exact: true }).waitFor();
-    await white.getByRole('button', { name: 'Refresh room' }).click();
     await white.getByRole('heading', { name: 'You win', exact: true }).waitFor();
   }
   await white.getByRole('button', { name: 'Review game' }).click();
@@ -197,14 +252,39 @@ try {
   assert.equal(await blackTab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   console.log(JSON.stringify({ peerBroadcasts, databaseBroadcasts }));
   assert.deepEqual(aiTraffic, []);
-  const single = await browser.newPage();
-  await single.goto(address);
-  await single.getByRole('button', { name: /singleplayer/i }).click();
+  await white.getByRole('button', { name: 'Play again' }).click();
+  await white.getByLabel('Room code').waitFor();
+  const newRoom = new URL(white.url()).pathname;
+  assert.notEqual(newRoom, originalRoom);
+  assert.equal(creates, 2);
+
+  const single = await contexts[0].newPage();
+  await single.goto(address + '/single');
+  assert.equal(new URL(single.url()).pathname, '/single');
   const until = Date.now() + 15000;
   while (!aiTraffic.some(path => /fairy-schrodinger.*\.wasm/.test(path)) && Date.now() < until) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert(aiTraffic.some(path => /fairy-schrodinger.*\.wasm/.test(path)), JSON.stringify(aiTraffic));
+  await white.reload();
+  await white.getByLabel('Room code').waitFor();
+  assert.equal(creates, 2);
+  await white.getByRole('button', { name: 'Close room' }).click();
+  await white.getByRole('heading', { name: 'Match ended' }).waitFor();
+  await white.reload();
+  await white.getByRole('heading', { name: 'Room unavailable' }).waitFor();
+  await white.getByRole('button', { name: 'Back to multiplayer lobby' }).click();
+  await white.getByRole('button', { name: 'Create room' }).waitFor();
+  await white.getByRole('button', { name: 'Create room' }).click();
+  await white.getByLabel('Room code').waitFor();
+  expired = true;
+  await white.reload();
+  await white.getByRole('heading', { name: 'Room unavailable' }).waitFor();
+  assert.equal(await white.getByRole('button', { name: 'Create room' }).count(), 0);
+  await white.goBack();
+  await white.getByRole('button', { name: 'Create room' }).waitFor();
+  await white.goForward();
+  await white.getByRole('heading', { name: 'Room unavailable' }).waitFor();
   console.log('Chromium smoke passed with mocked HTTP and Realtime: waiting/active idle, mobile perspective, reload, same-seat tabs, missed-event recovery and lazy WASM.');
 } finally {
   await browser?.close();
