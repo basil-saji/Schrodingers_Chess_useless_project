@@ -330,7 +330,7 @@ export function GameOverReveal({
   const [view, setView] = useState<GameOverBoardView>(initialView);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (initialView === 'final') heading.current?.focus();
+    if (initialView === 'final') heading.current?.focus({preventScroll:true});
   }, [initialView]);
   const aiSide = other(playerSide);
   const outcome = !game.winner ? 'draw' : game.winner === playerSide ? 'won' : 'lost';

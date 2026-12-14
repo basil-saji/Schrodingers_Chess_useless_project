@@ -68,7 +68,9 @@
   white-space: nowrap;
 }
 
-.match-menu:hover { color: var(--text); background: var(--panel); }
+@media (hover: hover) {
+  .match-menu:hover { color: var(--text); background: var(--panel); }
+}
 
 .match-layout {
   display: grid;
@@ -448,21 +450,40 @@
 }
 
 @media (max-width: 790px) {
-  .match-screen { padding: 0 clamp(12px, 3vw, 22px) 24px; }
+  .match-screen {
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
   .match-header,
   .match-layout { width: min(100%, 580px); }
-  .match-header { min-height: 43px; }
-  .match-brand { font-size: 16px; }
-  .match-menu { padding: 6px 8px; font-size: 11px; }
-  .match-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .match-board-column { gap: 5px; }
-  .match-player { min-height: 39px; }
-  .match-avatar { width: 33px; height: 33px; }
-  .match-panel { grid-template-rows: auto auto auto minmax(64px, auto) auto; }
-  .match-status { padding: 9px 12px; }
+  .match-header { min-height: 54px; padding-bottom: 4px; }
+  .match-brand { min-height: 44px; font-size: 15px; }
+  .match-menu { font-size: 12px; }
+  .match-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .match-board-column { gap: 3px; }
+  .match-board.chess-board, .online-match .multiplayer-board { height: auto; }
+  .match-player { min-height: 34px; gap: 7px; }
+  .match-avatar { width: 31px; height: 31px; }
+  .match-player-info { font-size: 13px; }
+  .match-captures { min-height: 13px; }
+  .match-captures > .piece-art { width: 14px; height: 14px; }
+  .match-clock { min-width: 68px; font-size: 17px; padding: 4px 6px; }
+  .match-panel { grid-template-rows: none; }
+  .match-status { order: -1; padding: 8px 12px; }
   .match-history-header { padding: 8px 14px; }
-  .match-history, .match-powers { max-height: 210px; }
-  .match-navigation button { min-height: 42px; }
+  .match-history, .match-powers { max-height: 138px; overscroll-behavior-y: auto; }
+  .match-history td button { min-height: 44px; width: 100%; }
+  .match-empty { min-height: 0; padding: 8px 12px; }
+  .match-empty > .piece-art, .match-empty > span { display: none; }
+  .match-empty > strong { font-size: 13px; }
+  .match-promotion .promotion-card { padding: 18px 12px; }
+  .match-promotion-choices button { min-height: 60px; }
+}
+
+@media (any-pointer: coarse) {
+  .match-square, .match-square[data-grabbable], .online-match .multiplayer-board > .square {
+    touch-action: pan-y pinch-zoom;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -494,8 +515,10 @@
   background: linear-gradient(var(--control-top), var(--control-face));
   box-shadow: inset 0 1px #ffffff55, 0 5px var(--control-base);
 }
-.game-button:hover:not(:disabled), .match-navigation button:hover:not(:disabled), .match-panel-toolbar button:hover {
-  filter: brightness(1.17);
+@media (hover: hover) {
+  .game-button:hover:not(:disabled), .match-navigation button:hover:not(:disabled), .match-panel-toolbar button:hover {
+    filter: brightness(1.17);
+  }
 }
 .game-button:active:not(:disabled), .match-navigation button:active:not(:disabled), .match-panel-toolbar button:active {
   transform: translateY(3px);
@@ -678,6 +701,43 @@
 .match-result-dialog h2 { margin: 0; font: 700 clamp(24px, 6vw, 34px)/1.05 'Space Grotesk', system-ui, sans-serif; }
 .match-result-dialog p { margin: 10px 0 20px; color: #d0cebf; }
 .match-result-actions { display: grid; gap: 12px; padding-bottom: 5px; }
+
+@media (max-width: 790px) {
+  .match-screen .match-menu, .match-header-controls .sound-toggle,
+  .match-panel-toolbar button, .match-panel-actions button, .gameover-actions .game-button,
+  .match-result-actions .game-button { min-height: 44px; }
+  .match-panel-toolbar, .result-panel .view-toggle { padding: 7px 8px 10px; }
+  .match-panel-toolbar button, .result-panel .gameover-actions .game-button { font-size: 13px; }
+  .match-panel-footer, .result-panel .gameover-actions { padding: 8px 8px 10px; }
+  .result-panel .result-status { order: -3; }
+  .result-panel .view-toggle { order: -2; }
+  .result-panel .gameover-actions { order: -1; }
+}
+
+@media (max-width: 950px) and (orientation: landscape) and (max-height: 520px) {
+  .match-screen {
+    --landscape-board: min(43vw, calc(100svh - 116px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .match-header, .match-layout { width: min(100%, 850px); }
+  .match-layout { grid-template-columns: minmax(0, var(--landscape-board)) minmax(0, 1fr); gap: 12px; }
+  .match-header { min-height: 48px; padding-bottom: 0; }
+  .match-player { min-height: 30px; }
+  .match-avatar { width: 28px; height: 28px; }
+  .match-clock { min-width: 63px; font-size: 16px; }
+  .match-board.chess-board, .online-match .multiplayer-board { height: auto; }
+  .match-panel {
+    grid-template-rows: none;
+    max-height: calc(100svh - 54px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .match-history, .match-powers { max-height: none; overflow-y: visible; }
+  .match-panel-toolbar button, .match-panel-actions button,
+  .match-screen .match-menu, .match-header-controls .sound-toggle { min-height: 44px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .match-result-dialog[open] { animation: none; }

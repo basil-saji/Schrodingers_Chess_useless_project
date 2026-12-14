@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises';
 
 let networkAvailable=true;
 const [directory,mode='normal']=process.argv.slice(2);
-if(!directory||!['normal','slow','offline','recovery','drain','checkmate'].includes(mode))
-  throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain|checkmate]');
+if(!directory||!['normal','slow','offline','recovery','drain','checkmate','mobile'].includes(mode))
+  throw Error('Usage: node ai/fairy/browserSmoke.mjs <production-build> [normal|slow|offline|recovery|drain|checkmate|mobile]');
 const expectConcealment=process.env.FAIRY_SMOKE_EXPECT_CONCEALMENT==='1';
 const expectVerification=process.env.FAIRY_SMOKE_EXPECT_TACTICAL_VERIFICATION!=='0';
 const active=resolve(directory);
@@ -112,8 +112,12 @@ async function run() {
   const click=selector=>evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
   await rpc('Page.enable');
   await rpc('Runtime.enable');
-  if(mode==='checkmate'&&process.env.FAIRY_SMOKE_MOBILE==='1')
-    await rpc('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  if(mode==='mobile'||mode==='checkmate'&&process.env.FAIRY_SMOKE_MOBILE==='1') {
+    const width=Number(process.env.FAIRY_SMOKE_WIDTH??390),height=Number(process.env.FAIRY_SMOKE_HEIGHT??844);
+    await rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true,
+      screenOrientation:{type:width>height?'landscapePrimary':'portraitPrimary',angle:width>height?90:0}});
+    await rpc('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  }
 
   if(mode==='slow') await rpc('Emulation.setCPUThrottlingRate',{rate:4});
   await rpc('Page.addScriptToEvaluateOnNewDocument',{source:`
@@ -193,6 +197,72 @@ async function run() {
   await rpc('Page.navigate',{url});
   await landing();
   if(await evaluate('!!document.querySelector("select")')) throw Error('Home still exposes an engine selector');
+  if(mode==='offline'||mode==='mobile'&&process.env.FAIRY_SMOKE_OFFLINE==='1') {
+    await until(()=>evaluate('!!navigator.serviceWorker.controller'),'PWA controller');
+    networkAvailable=false;
+    await rpc('Network.enable');
+    await rpc('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+    await rpc('Page.reload');
+    await landing();
+  }
+  if(mode==='mobile') {
+    const point=selector=>evaluate(`(()=>{const item=document.querySelector(${JSON.stringify(selector)});
+      item.scrollIntoView({block:'nearest'}); const box=item.getBoundingClientRect();
+      return {x:box.x+box.width/2,y:box.y+box.height/2};})()`);
+    const tap=async selector=>{
+      await rpc('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await point(selector)]});
+      await rpc('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
+    await evaluate('window.humanWhite=true');
+    await tap('.match-home-primary');
+    const board=await until(()=>evaluate(`(()=>{
+      const grid=document.querySelector(".match-board"), panel=document.querySelector(".match-panel");
+      if(!grid) return;
+      const box=grid.getBoundingClientRect(), aside=panel.getBoundingClientRect();
+      return {width:innerWidth,height:innerHeight,boardWidth:box.width,boardHeight:box.height,boardBottom:box.bottom,
+        overflow:document.documentElement.scrollWidth>innerWidth,
+        scrollable:document.documentElement.scrollHeight>innerHeight+40,
+        sidebar:aside.left>=box.right, toolbarHeight:panel.querySelector("button").getBoundingClientRect().height,
+        touch:getComputedStyle(grid.querySelector("[data-grabbable]")).touchAction};
+    })()`),'mobile board');
+    if(board.width!==Number(process.env.FAIRY_SMOKE_WIDTH??390)||board.overflow||
+       Math.abs(board.boardWidth-board.boardHeight)>1||board.boardBottom>board.height||
+       board.toolbarHeight<44||!board.touch.includes('pan-y')||
+       (board.width>board.height?!board.sidebar:board.boardWidth<board.width-24))
+      throw Error('Mobile layout constraints failed: '+JSON.stringify(board));
+    const own='.match-square[data-grabbable]';
+    if(board.scrollable&&board.height>board.width) {
+      const {x,y}=await point(own);
+      await rpc('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      for(const offset of [15,45,85,130]) {
+        await rpc('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-offset}]});
+        await wait(18);
+      }
+      await rpc('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await until(()=>evaluate('scrollY>10&&!document.querySelector(".match-square.is-selected")'),'page scroll from a piece');
+      await evaluate('scrollTo(0,0)');
+    }
+    const count=await evaluate(`document.querySelectorAll(${JSON.stringify(own)}).length`);
+    let found=false;
+    for(let i=0;i<count&&!found;i++) {
+      const label=await evaluate(`document.querySelectorAll(${JSON.stringify(own)})[${i}].getAttribute("aria-label")`);
+      await tap(`.match-square[aria-label="${label}"]`);
+      found=await evaluate('!!document.querySelector(".match-target")');
+    }
+    if(!found) throw Error('Touch selection did not show legal moves');
+    await tap('.match-square:has(.match-target)');
+    await until(()=>evaluate('document.querySelector(".match-history-header")?.textContent.includes("2 half-moves")'),'reply to a touch move');
+    await tap('.match-forfeit');
+    await until(()=>evaluate('!!document.querySelector(".result-panel")'),'mobile result');
+    await tap('.view-toggle button:last-child');
+    if(!await evaluate('document.querySelector(".view-toggle button:last-child").getAttribute("aria-selected")==="true" && document.documentElement.scrollWidth<=innerWidth'))
+      throw Error('Mobile result view could not be switched');
+    if(board.height>board.width&&!await evaluate('document.querySelector(".gameover-actions").getBoundingClientRect().bottom<=document.querySelector(".result-panel .match-history-header").getBoundingClientRect().top'))
+      throw Error('Result actions are below the move history');
+    if(errors.length) throw Error(errors.join('\n'));
+    console.log(JSON.stringify({mode,...board,touchMove:true,resultView:true}));
+    return;
+  }
   if(mode==='checkmate') {
     await evaluate('window.shuffleIndex=0');
     await click('.match-home-primary');
@@ -215,14 +285,6 @@ async function run() {
     if(errors.length) throw Error(errors.join('\n'));
     console.log(JSON.stringify({mode,finalMove:'d8h4',result:'Black won by checkmate',review:'Final position'}));
     return;
-  }
-  if(mode==='offline') {
-    await until(()=>evaluate('!!navigator.serviceWorker.controller'),'PWA controller');
-    networkAvailable=false;
-    await rpc('Network.enable');
-    await rpc('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
-    await rpc('Page.reload');
-    await landing();
   }
   const games=[];
   // Start immediately, then restart during a pending search and play both colors.

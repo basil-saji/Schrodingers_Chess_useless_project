@@ -37,7 +37,8 @@ function useTurnClocks(turn: Side, running: boolean) {
     const update = () => {
       const times = { ...completed.current };
       if (running) times[turn] += performance.now() - started;
-      setSeconds({ white: Math.floor(times.white / 1000), black: Math.floor(times.black / 1000) });
+      const white = Math.floor(times.white / 1000), black = Math.floor(times.black / 1000);
+      setSeconds(previous => previous.white === white && previous.black === black ? previous : { white, black });
     };
     update();
     if (!running) return;
@@ -134,7 +135,14 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
     const history = historyRef.current;
     if (!history) return;
     if (live) history.scrollTop = history.scrollHeight;
-    else history.querySelector('[aria-current="step"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    else {
+      const step = history.querySelector('[aria-current="step"]');
+      if (!step || history.scrollHeight <= history.clientHeight) return;
+      const bounds = history.getBoundingClientRect(), row = step.getBoundingClientRect();
+      const heading = history.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      if (row.top < bounds.top + heading) history.scrollTop += row.top - bounds.top - heading;
+      else if (row.bottom > bounds.bottom) history.scrollTop += row.bottom - bounds.bottom;
+    }
   }, [shownPly, live, panel]);
 
   useEffect(() => {
@@ -239,7 +247,8 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
                   className={`match-square ${(displayRow + displayCol) % 2 ? 'is-dark' : 'is-light'}${last ? ' is-last' : ''}${active ? ' is-selected' : ''}${checked ? ' is-checked' : ''}`}
                   onPointerDown={event => {
                     skipClick.current = false;
-                    if (!canDrag || !piece || !event.isPrimary || event.button !== 0) return;
+                    // A swipe on a piece should scroll the page on a phone.
+                    if (event.pointerType === 'touch' || !canDrag || !piece || !event.isPrimary || event.button !== 0) return;
                     press.current = { pointer:event.pointerId, piece, x:event.clientX, y:event.clientY, moved:false };
                     event.currentTarget.setPointerCapture(event.pointerId);
                   }}
