@@ -304,6 +304,8 @@ async function run() {
     if(humanWhite&&!await humanReply()) throw Error('No human opening move');
     const ply=humanWhite?2:1;
     await until(()=>evaluate(`document.querySelector(".match-history-header")?.textContent.includes("${ply} half-move")`),'first AI move');
+    if(await evaluate('!!document.querySelector(".match-panel > p.match-history[role=status]")'))
+      throw Error('The gameplay panel shows engine attribution after a move');
     await click('.match-forfeit');
     await until(()=>evaluate('!!document.querySelector(".result-panel")'),'result');
     const resultLabels=await evaluate(`[...document.querySelectorAll('.result-screen .match-menu, .gameover-actions button')]
@@ -312,7 +314,7 @@ async function run() {
       throw Error('Unexpected result button labels: '+JSON.stringify(resultLabels));
     await evaluate('window.gameExport=null;[...document.querySelectorAll("button")].find(button=>button.textContent.trim()==="Export game").click()');
     const output=await until(()=>evaluate('window.gameExport'),'game export');
-    if(!output.includes('"used":"fairy"')||!output.includes('Fairy READY')||
+    if(!output.includes('"used":"fairy"')||!output.includes('requested engine fairy, applied engine')||!output.includes('Fairy READY')||
        output.includes('WORKER_FALLBACK')||output.includes('ERROR_FALLBACK'))
       throw Error(output.split('\n').filter(line=>line.includes('backend')||line.includes('worker stage')).join('\n'));
     if(mode==='recovery'&&!output.includes('Fairy initialization recovered after worker-load'))

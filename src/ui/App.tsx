@@ -241,8 +241,6 @@ export function App() {
         explanations:telemetry.flatMap(item=>item.explanation?[item.explanation]:[]) })} />
   );
   const snapshot = import.meta.env.DEV ? telemetry.at(-1)?.diagnostics?.belief?.snapshot : undefined;
-  const lastDecision=telemetry.at(-1);
-  const lastSearch=lastDecision?.diagnostics?.fairy;
   return (
     <>
     <MatchView game={game} opening={opening} side={playerSide} selected={selected} legalTargets={moves}
@@ -251,15 +249,6 @@ export function App() {
       onIllegalMove={() => sound.play('illegal')}
       developerPanel={<>
         {thinking && engineStatus==='warming' && <p className="match-history" role="status">Preparing Fairy-Stockfish…</p>}
-        {lastDecision && <p className="match-history" role="status">
-          {lastDecision.diagnostics?.decisionPath==='tactical-fallback'||
-            lastDecision.diagnostics?.decisionPath==='legal-fallback'
-              ? `Referee · emergency move${lastDecision.termination?` · ${lastDecision.termination}`:''}`:
-            lastDecision.hardFailure?'AI worker interrupted · emergency move':
-            lastDecision.diagnostics?.decisionPath==='safety-alternative'?'Fairy-Stockfish · royal-safety alternative':
-            lastSearch?.used==='fairy'?'Fairy-Stockfish':
-            lastSearch?`Legacy fallback · ${lastSearch.reason}`:'AI worker interrupted · recovered decision'}
-        </p>}
         {snapshot && <BeliefInspector snapshot={snapshot} history={game.history} evidence={beliefs?.memory?.evidence ?? snapshot.evidence} />}
       </>} />
     {showResult && game.status === 'over' && <MatchResultDialog game={game} playerSide={playerSide}
