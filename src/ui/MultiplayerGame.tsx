@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChessPiece } from './ChessPiece';
 import { supabase } from '../lib/supabase';
-import { createMultiplayerGame, disconnectMultiplayerGame, joinMultiplayerGame, submitMultiplayerMove, syncMultiplayerGame, type MultiplayerSession } from '../multiplayer/api';
+import { createMultiplayerGame, joinMultiplayerGame, loadSeat, MultiplayerError, mutateMultiplayerGame, saveSeat, syncMultiplayerGame, type MultiplayerSession } from '../multiplayer/api';
 import type { Move, Power, PublicPiece, Side, Square } from '../game/engine';
+import { createRoomSync } from '../multiplayer/roomSync';
 import { moveCue, type PlayCue } from './gameSound';
 
 const files = 'abcdefgh';
@@ -12,6 +13,7 @@ const same = (a: Square, b: Square) => a.row === b.row && a.col === b.col;
 type Props = { onExit: () => void; playSound?: PlayCue; soundControl?: ReactNode };
 
 export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
+  const [restoredSeat] = useState(loadSeat);
   const [session, setSession] = useState<MultiplayerSession | null>(null);
   const [view, setView] = useState<'lobby' | 'join' | 'waiting' | 'game'>('lobby');
   const [joinCode, setJoinCode] = useState('');
@@ -20,16 +22,23 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
   const [selected, setSelected] = useState<PublicPiece | null>(null);
   const [promotionMove, setPromotionMove] = useState<Move | null>(null);
   const leaving = useRef(false);
+  const submitting = useRef(false);
+  const refreshRoom = useRef<() => void>(() => {});
+  const [connection, setConnection] = useState('Connecting');
+  const [opponent, setOpponent] = useState(false);
+  const pendingMove = useRef<{ version: number; key: string; id: string } | undefined>(undefined);
   const previousSession = useRef<MultiplayerSession | null>(null);
 
   const updateSession = (next: MultiplayerSession) => {
     if (leaving.current) return;
     const previous = previousSession.current?.gameId === next.gameId ? previousSession.current : null;
-    if (previous && next.stateVersion < previous.stateVersion) return;
+    if (previous && next.stateVersion <= previous.stateVersion) return;
     previousSession.current = next;
     if (!previous && next.status === 'waiting') playSound?.('notify');
     if (next.status === 'active' && (!previous || previous.status === 'waiting')) playSound?.('start');
-    const move = previous && next.stateVersion > previous.stateVersion ? next.state.lastMove : undefined;
+    const moved = previous && next.state.lastMove &&
+      (previous.state.moveNumber !== next.state.moveNumber || previous.state.turn !== next.state.turn);
+    const move = moved ? next.state.lastMove : undefined;
     if (move && previous) {
       const oneMove = next.stateVersion === previous.stateVersion + 1;
       const captured = oneMove && previous.state.pieces.length > next.state.pieces.length;
@@ -45,77 +54,178 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
       playSound?.(next.winner ? next.winner === next.side ? 'win' : 'loss' : 'draw', delay);
     }
     setSession(next);
-    localStorage.setItem('schrodinger-multiplayer-session', JSON.stringify(next));
+    saveSeat(next);
+    setSelected(null);
+    setPromotionMove(null);
     setView(next.status === 'waiting' ? 'waiting' : 'game');
   };
-  const sync = async (current: MultiplayerSession) => {
-    if (leaving.current) return;
+  const restore = async (seat = restoredSeat) => {
+    if (!seat || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
     try {
-      const next = await syncMultiplayerGame(current);
-      if (!leaving.current) updateSession({ ...current, ...next });
-    } catch {
-      if (!leaving.current) setError('Connection lost. Try reconnecting.');
+      const next = await syncMultiplayerGame(seat);
+      if (next) updateSession(next);
+    } catch (cause) {
+      if (cause instanceof MultiplayerError && cause.status === 401) saveSeat();
+      if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Could not restore the room.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   };
 
   useEffect(() => {
-    const stored = localStorage.getItem('schrodinger-multiplayer-session');
-    if (!stored) return;
-    try {
-      const current = JSON.parse(stored) as MultiplayerSession;
-      previousSession.current = current;
-      setBusy(true);
-      sync(current).finally(() => setBusy(false));
-    } catch { localStorage.removeItem('schrodinger-multiplayer-session'); }
+    void restore();
   }, []);
 
+  const running = session?.status === 'waiting' || session?.status === 'active';
+  const gameId = session?.gameId;
+  const topic = session?.topic;
+  const side = session?.side;
   useEffect(() => {
     const client = supabase;
-    if (!session || !client) return;
-    let syncing = false;
-    const refresh = async () => {
-      if (syncing) return;
-      syncing = true;
-      try { await sync(session); } finally { syncing = false; }
+    if (!running || !gameId || !topic || !side || !client) return;
+    let closed = false;
+    const sync = createRoomSync({
+      version: () => previousSession.current?.stateVersion ?? -1,
+      refresh: async () => {
+        const current = previousSession.current;
+        if (current?.gameId !== gameId || leaving.current || closed) return true;
+        try {
+          const next = await syncMultiplayerGame(current, current.stateVersion);
+          if (closed) return true;
+          if (next) updateSession(next);
+          return true;
+        } catch (cause) {
+          if (!closed && !leaving.current) {
+            if (cause instanceof MultiplayerError && cause.status === 401) {
+              sync.stop();
+              void client.removeChannel(channel);
+              saveSeat();
+              previousSession.current = null;
+              setSession(null);
+              setView('lobby');
+            }
+            setError(cause instanceof Error ? cause.message : 'Could not refresh the room.');
+          }
+          return false;
+        }
+      },
+    });
+    refreshRoom.current = sync.recover;
+    const channel = client.channel('fair:' + topic)
+      .on('broadcast', { event: 'version' }, ({ payload }) => sync.notify(payload?.version))
+      .on('presence', { event: 'sync' }, () => {
+        const seats = Object.values(channel.presenceState<{ side?: Side }>()).flat();
+        setOpponent(seats.some(seat => seat.side === (side === 'white' ? 'black' : 'white')));
+      })
+      .subscribe(status => {
+        if (closed) return;
+        if (status === 'SUBSCRIBED') {
+          setConnection('Live');
+          sync.connected();
+          void channel.track({ side });
+        } else {
+          setConnection('Reconnecting');
+          setOpponent(false);
+          sync.disconnected();
+        }
+      });
+    sync.disconnected();
+    const visibility = () => {
+      if (document.visibilityState === 'hidden') sync.pause();
+      else sync.resume();
     };
-    const channel = client.channel(`game:${session.gameId}`)
-      .on('broadcast', { event: 'state' }, () => void refresh())
-      .on('broadcast', { event: 'opponent_joined' }, () => void refresh())
-      .on('broadcast', { event: 'presence' }, () => void refresh())
-      .subscribe();
-    // Realtime broadcasts can be delayed or missed during a reconnect. Poll
-    // while waiting and while active so both clients converge on the server's
-    // authoritative state even when a broadcast is dropped.
-    const statePoll = session.status === 'waiting' || session.status === 'active'
-      ? window.setInterval(() => void refresh(), 1500)
-      : undefined;
-    const onUnload = () => { void disconnectMultiplayerGame(session); };
-    window.addEventListener('beforeunload', onUnload);
+    const offline = () => {
+      setConnection('Offline');
+      sync.pause();
+    };
+    window.addEventListener('online', visibility);
+    window.addEventListener('offline', offline);
+    document.addEventListener('visibilitychange', visibility);
+    if (document.visibilityState === 'hidden') sync.pause();
     return () => {
-      window.removeEventListener('beforeunload', onUnload);
-      if (statePoll !== undefined) window.clearInterval(statePoll);
+      closed = true;
+      refreshRoom.current = () => {};
+      sync.stop();
+      window.removeEventListener('online', visibility);
+      window.removeEventListener('offline', offline);
+      document.removeEventListener('visibilitychange', visibility);
       void client.removeChannel(channel);
     };
-  }, [session?.gameId, session?.status]);
+  }, [running, gameId, topic, side]);
 
-  const create = async () => { setBusy(true); setError(''); try { updateSession(await createMultiplayerGame()); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create game.'); } finally { setBusy(false); } };
-  const join = async () => { setBusy(true); setError(''); try { updateSession(await joinMultiplayerGame(joinCode)); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not join game.'); } finally { setBusy(false); } };
-  const submit = async (move: Move) => {
-    if (!session) return;
-    setBusy(true); setError('');
-    try { updateSession(await submitMultiplayerMove(session, move)); setSelected(null); setPromotionMove(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Move rejected.'); await sync(session); }
-    finally { setBusy(false); }
+  useEffect(() => {
+    leaving.current = false;
+    return () => { leaving.current = true; };
+  }, []);
+
+  const open = async (join: boolean) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const next = await (join ? joinMultiplayerGame(joinCode) : createMultiplayerGame());
+      // Retain the credential even if the user closed the screen during the request.
+      saveSeat(next);
+      updateSession(next);
+    } catch (cause) {
+      if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Could not open the room.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const submit = async (move?: Move) => {
+    const current = previousSession.current;
+    if (!current || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    const key = JSON.stringify(move ?? 'resign');
+    const pending = pendingMove.current;
+    const id = pending?.version === current.stateVersion && pending.key === key ? pending.id : crypto.randomUUID();
+    pendingMove.current = { version: current.stateVersion, key, id };
+    try {
+      let next;
+      try {
+        next = await mutateMultiplayerGame(current, id, move);
+      } catch (cause) {
+        if (!(cause instanceof MultiplayerError) || (cause.status !== 0 && cause.status !== 503)) throw cause;
+        next = await mutateMultiplayerGame(current, id, move);
+      }
+      if (previousSession.current?.gameId === current.gameId) updateSession(next);
+      pendingMove.current = undefined;
+    } catch (cause) {
+      if (!leaving.current) {
+        setError(cause instanceof Error ? cause.message : 'Request rejected.');
+        refreshRoom.current();
+      }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const done = () => {
+    previousSession.current = null;
+    pendingMove.current = undefined;
+    saveSeat();
+    setSession(null);
+    setView('lobby');
+    setError('');
   };
   const returnToMenu = () => {
     leaving.current = true;
-    localStorage.removeItem('schrodinger-multiplayer-session');
-    if (session) void disconnectMultiplayerGame(session);
-    setSession(null);
-    setView('lobby');
+    if (session && !running) saveSeat();
     onExit();
   };
-
+  const copyCode = async (code: string) => {
+    try { await navigator.clipboard.writeText(code); }
+    catch { setError('Could not copy the room code. Select it to copy manually.'); }
+  };
   if (!session || view === 'waiting') {
     const joining = view === 'join';
     const waiting = view === 'waiting' && session;
@@ -131,10 +241,13 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
             <>
               <p>Share this room code with your opponent.</p>
               <output className="room-code" aria-label="Room code">{waiting.joinCode}</output>
-              <div className="online-wait" role="status"><span className="live-dot" /> Room open</div>
+              <button type="button" className="game-button" onClick={() => waiting.joinCode && void copyCode(waiting.joinCode)}>Copy code</button>
+              <div className="online-wait" role="status"><span className="live-dot" /> {connection}</div>
+              <button type="button" className="game-button" onClick={() => refreshRoom.current()}>Refresh room</button>
+              <button type="button" className="game-button" disabled={busy} onClick={() => void submit()}>Close room</button>
             </>
           ) : joining ? (
-            <form className="online-choices" onSubmit={event => { event.preventDefault(); void join(); }}>
+            <form className="online-choices" onSubmit={event => { event.preventDefault(); void open(true); }}>
               <label htmlFor="join-code">Room code</label>
               <input id="join-code" value={joinCode} onChange={event => setJoinCode(event.target.value.toUpperCase())} maxLength={5} placeholder="K7P4X" autoFocus />
               <button className="game-button game-button-primary" disabled={busy || joinCode.length !== 5}>{busy ? 'Joining…' : 'Join game'}</button>
@@ -142,8 +255,9 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
           ) : (
             <>
               <p>Create a room or enter the code from a friend.</p>
+              {restoredSeat && error && <button type="button" className="game-button" disabled={busy} onClick={() => void restore()}>Retry reconnect</button>}
               <div className="online-choices">
-                <button type="button" className="game-button game-button-primary" onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create room'}</button>
+                <button type="button" className="game-button game-button-primary" onClick={() => void open(false)} disabled={busy}>{busy ? 'Creating…' : 'Create room'}</button>
                 <button type="button" className="game-button" onClick={() => { setView('join'); setError(''); }}>Enter room code</button>
               </div>
             </>
@@ -153,10 +267,10 @@ export function MultiplayerGame({ onExit, playSound, soundControl }: Props) {
       </main>
     );
   }
-  return <MultiplayerBoard session={session} selected={selected} setSelected={setSelected} promotionMove={promotionMove} setPromotionMove={setPromotionMove} submit={submit} busy={busy} error={error} onExit={returnToMenu} soundControl={soundControl} playSound={playSound}/>;
+  return <MultiplayerBoard session={session} selected={selected} setSelected={setSelected} promotionMove={promotionMove} setPromotionMove={setPromotionMove} submit={submit} busy={busy} error={error} onExit={returnToMenu} onResign={() => void submit()} onRematch={done} onRefresh={() => refreshRoom.current()} presence={connection === "Live" ? opponent ? "Connected" : "Disconnected" : connection} soundControl={soundControl} playSound={playSound}/>;
 }
 
-function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPromotionMove, submit, busy, error, onExit, soundControl, playSound }: { session: MultiplayerSession; selected: PublicPiece | null; setSelected: (piece: PublicPiece | null) => void; promotionMove: Move | null; setPromotionMove: (move: Move | null) => void; submit: (move: Move) => Promise<void>; busy: boolean; error: string; onExit: () => void; soundControl?: ReactNode; playSound?: PlayCue }) {
+function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPromotionMove, submit, busy, error, onExit, onResign, onRematch, onRefresh, presence, soundControl, playSound }: { session: MultiplayerSession; selected: PublicPiece | null; setSelected: (piece: PublicPiece | null) => void; promotionMove: Move | null; setPromotionMove: (move: Move | null) => void; submit: (move: Move) => Promise<void>; busy: boolean; error: string; onExit: () => void; onResign: () => void; onRematch: () => void; onRefresh: () => void; presence: string; soundControl?: ReactNode; playSound?: PlayCue }) {
   const pieces = session.state.pieces;
   const ordered = useMemo(() => Array.from({ length: 64 }, (_, index) => { const screenRow = Math.floor(index / 8); const screenCol = index % 8; return session.side === 'white' ? { row: screenRow, col: screenCol } : { row: 7 - screenRow, col: 7 - screenCol }; }), [session.side]);
   const legal = selected ? session.legalMoves[selected.id] ?? [] : [];
@@ -178,8 +292,8 @@ function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPr
   const checkSquare = session.inCheck ? session.checkSquare : undefined;
   const humanTurn = session.state.turn === session.side;
   const status = session.status === 'finished'
-    ? session.reason ?? 'Game complete'
-    : session.status === 'abandoned' ? 'Game abandoned'
+    ? `${session.winner ? session.winner === session.side ? "You win" : "Opponent wins" : "Draw"} · ${session.reason ?? "Game complete"}`
+    : session.status === 'abandoned' || session.status === 'expired' ? session.reason ?? 'Room closed'
     : humanTurn ? checkSquare ? 'You’re in check' : 'Your turn' : 'Opponent’s turn';
   return (
     <main className="match-screen online-match">
@@ -189,7 +303,7 @@ function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPr
       </header>
       <div className="match-layout">
         <section className="match-board-column" aria-label="Multiplayer board">
-          <div className="match-player"><div className="match-avatar"><ChessPiece type="knight" side={session.side === 'white' ? 'black' : 'white'} /></div><strong>Opponent</strong></div>
+          <div className="match-player"><div className="match-avatar"><ChessPiece type="knight" side={session.side === 'white' ? 'black' : 'white'} /></div><strong>Opponent</strong>{session.status === "active" && <span>{presence}</span>}</div>
           <div className="chess-board multiplayer-board chesscom-board">
             {ordered.map((square, index) => {
               const piece = pieces.find(candidate => same(candidate.square, square));
@@ -199,7 +313,7 @@ function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPr
               const label = `${files[square.col]}${8 - square.row}`;
               return (
                 <button type="button" key={label} className={`square ${(square.row + square.col) % 2 ? 'dark' : 'light'} ${selected && selected.id === piece?.id ? 'selected' : ''} ${isLast ? 'last-move' : ''} ${isCheck ? 'in-check' : ''}`}
-                  onClick={() => click(square)} aria-label={label}>
+                  onClick={() => click(square)} aria-label={piece ? `${label} ${piece.side} ${piece.visual}` : label}>
                   {piece && <ChessPiece type={piece.visual} side={piece.side} />}
                   {isMove && <span className={piece ? 'capture-ring' : 'move-dot'} />}
                   {index >= 56 && <span className="coord file">{files[square.col]}</span>}
@@ -217,12 +331,18 @@ function MultiplayerBoard({ session, selected, setSelected, promotionMove, setPr
           <div><div className="online-room"><span>Room code</span><strong>{session.joinCode}</strong></div>
             {error && !promotionMove && <p className="online-error" role="alert">{error}</p>}
           </div>
-          <footer className="match-panel-footer"><button type="button" className="game-button" onClick={onExit}>Leave room</button></footer>
+          <footer className="match-panel-footer">
+            {session.status === 'active' ? <>
+              <button type="button" className="game-button" onClick={onRefresh}>Refresh room</button>
+              <button type="button" className="game-button" disabled={busy}
+                onClick={() => { if (window.confirm('Resign this match?')) onResign(); }}>Resign</button>
+            </> : <button type="button" className="game-button" onClick={onRematch}>Play again</button>}
+          </footer>
         </aside>
       </div>
       {promotionMove && (
         <div className="promotion-modal match-promotion" role="dialog" aria-modal="true" aria-label="Choose promotion power">
-          <div className="promotion-card"><h2>Promote pawn power</h2>
+          <div className="promotion-card"><h2>Promote pawn power</h2><button type="button" className="game-button" disabled={busy} onClick={() => setPromotionMove(null)}>Cancel</button>
             <div className="match-promotion-choices">
               {promotionPowers.map(power => <button type="button" className="game-button" key={power} disabled={busy} onClick={() => void submit({...promotionMove, promotion:power})}><ChessPiece type={power} side={session.side} /><span>{power}</span></button>)}
             </div>

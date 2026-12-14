@@ -1,4 +1,4 @@
-import {allLegalMoves, applyMove, isInsufficientMaterial, positionHash, type GameState, type Move, type Piece, type Power, type Square} from '../../game/engine';
+import {allLegalMoves, applyMove, isInsufficientMaterial, positionHash, type GameState, type Move, type Piece, type Power, type Square} from '../../game/engine.ts';
 
 const symbols: Record<Power,string> = {pawn:'p', knight:'n', bishop:'b', rook:'r', queen:'q', king:'k'};
 const promotions: Record<string,Power> = {q:'queen',r:'rook',b:'bishop',n:'knight'};

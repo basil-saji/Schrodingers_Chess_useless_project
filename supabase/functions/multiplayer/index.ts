@@ -1,93 +1,138 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
-import { applyMove, createGame, toPlayerSessionView, toPublicState, type GameState, type Move, type Side } from "../../../src/game/engine.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.49.8";
+import { applyMove, createGame, type GameState, type Side } from "../../../src/game/engine.ts";
+import { compactBoard, multiplayerView } from "../../../src/multiplayer/privateView.ts";
+import { readMultiplayerRequest } from "../../../src/multiplayer/protocol.ts";
 
-const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const admin = createClient(supabaseUrl, serviceKey);
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const cors = {
+const headers = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+  "Cache-Control": "no-store",
 };
+const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+const hash = async (value: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+const issuanceKey = crypto.subtle.importKey(
+  "raw", new TextEncoder().encode(serviceKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+);
+const issue = async (scope: string, attempt: string) => hex(new Uint8Array(
+  await crypto.subtle.sign("HMAC", await issuanceKey, new TextEncoder().encode("fair-seat:" + scope + ":" + attempt)),
+));
+const code = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), byte => alphabet[byte & 31]).join("");
+const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { headers, status });
+const denied = () => reply({ error: "Invalid or expired seat credential." }, 401);
+const conflict = () => reply({ error: "The room changed. Review the latest position and try again." }, 409);
 
-type Action = "create" | "join" | "state" | "move" | "disconnect";
-type RequestBody = { action: Action; gameId?: string; joinCode?: string; token?: string; move?: Move; expectedVersion?: number };
+type Meta = { id: string; code: string | null; topic: string; version: number; status: string; deadline: string; winner: Side | null; reason: string | null };
+type Room = Meta & { board: GameState };
+const meta = "id,code,topic,version,status,deadline,winner,reason";
+const active = (row: Meta) => row.status === "waiting" || row.status === "active";
 
-function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } }); }
-function randomToken() { const bytes = new Uint8Array(32); crypto.getRandomValues(bytes); return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join(""); }
-async function hashToken(token: string) { const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)); return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join(""); }
-function makeCode() { const bytes = new Uint8Array(5); crypto.getRandomValues(bytes); return [...bytes].map(byte => alphabet[byte % alphabet.length]).join(""); }
-function publicState(state: GameState) { return { ...toPublicState(state), status: state.status, winner: state.winner, reason: state.reason }; }
-function privateState(state: GameState, side: Side, sessionStatus: "waiting" | "active" | "finished" | "abandoned") { return { ...toPlayerSessionView(state, side), status: sessionStatus, winner: state.winner, reason: state.reason }; }
-async function broadcast(gameId: string, event: string, payload: unknown) { await admin.channel(`game:${gameId}`).send({ type: "broadcast", event, payload }); }
-async function findPlayer(gameId: string, token: string) {
-  const tokenHash = await hashToken(token);
-  const { data } = await admin.from("multiplayer_players").select("side").eq("game_id", gameId).eq("token_hash", tokenHash).maybeSingle();
-  return data as { side: Side } | null;
+function snapshot(row: Room, side: Side, token?: string) {
+
+  return reply({
+    gameId: row.id, joinCode: row.code, topic: row.topic, stateVersion: row.version,
+    deadline: row.deadline, side, ...(token ? { token } : {}),
+    ...multiplayerView(row.board, side, row.status === "active"),
+    status: row.status, winner: row.winner, reason: row.reason,
+  });
 }
-async function gameFor(gameId: string) {
-  const { data, error } = await admin.from("multiplayer_games").select("*").eq("id", gameId).maybeSingle();
-  if (error || !data) throw new Error("Game not found");
-  return data as { id: string; status: string; public_state: unknown; authoritative_state: GameState; state_version: number; turn: Side; winner?: Side; reason?: string };
+
+async function rpc(name: string, args: Record<string, unknown>) {
+  const { data, error } = await admin.rpc(name, args);
+  if (error) throw error;
+  return Array.isArray(data) ? data[0] : data;
+}
+
+async function lookup(gameId: string, digest: string, columns: string) {
+  const { data, error } = await admin.from("fair_rooms")
+    .select(columns + ",white_hash").eq("id", gameId)
+    .or(`white_hash.eq.${digest},black_hash.eq.${digest}`).maybeSingle();
+  if (error) throw error;
+  if (!data) return;
+  const { white_hash, ...row } = data as unknown as Room & { white_hash: string };
+  return { row, side: (white_hash === digest ? "white" : "black") as Side };
 }
 
 Deno.serve(async request => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (request.method !== "POST") return reply({ error: "Use POST." }, 405);
+  const body = await readMultiplayerRequest(request);
+  if (!body) return reply({ error: "Invalid multiplayer request." }, 400);
   try {
-    const body = await request.json() as RequestBody;
-    if (body.action === "create") {
-      const game = createGame();
-      const token = randomToken();
-      const tokenHash = await hashToken(token);
-      let code = makeCode();
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const { data } = await admin.from("multiplayer_games").select("id").eq("join_code", code).maybeSingle();
-        if (!data) break;
-        code = makeCode();
+    if (body.action === "create" || body.action === "join") {
+      // The global bucket bounds database work even if a proxy header is spoofable.
+      const scope = body.action;
+      const ip = (request.headers.get("x-forwarded-for") ?? "").split(",").at(-1)?.trim() || "unknown";
+      const ipScope = `${scope}:${await hash(ip.slice(0, 128))}`;
+      if (!await rpc("fair_limit", { p_scope: scope, p_limit: 120 }) ||
+          !await rpc("fair_limit", { p_scope: ipScope, p_limit: scope === "create" ? 8 : 15 })) {
+        return reply({ error: "Too many room requests. Try again in a minute." }, 429);
       }
-      const { data: created, error } = await admin.from("multiplayer_games").insert({ join_code: code, public_state: publicState(game), authoritative_state: game, state_version: 0, status: "waiting", turn: "white" }).select("id, join_code, status, public_state, state_version, turn").single();
-      if (error || !created) throw new Error("Could not create game");
-      const player = await admin.from("multiplayer_players").insert({ game_id: created.id, side: "white", token_hash: tokenHash }).select("side").single();
-      if (player.error) throw new Error("Could not reserve player seat");
-      return response({ gameId: created.id, joinCode: created.join_code, token, side: "white", stateVersion: 0, ...privateState(game, "white", "waiting") });
+      const credential = await issue(body.action === "join" ? "join:" + body.joinCode : "create", body.attempt);
+      const digest = await hash(credential);
+      if (body.action === "join") {
+        const row = await rpc("fair_join", { p_code: body.joinCode, p_hash: digest }) as Room | null;
+        return row?.id ? snapshot(row, "black", credential) : reply({ error: "Room unavailable." }, 404);
+      }
+      const board = compactBoard(createGame());
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const row = await rpc("fair_create", { p_code: code(), p_hash: digest, p_board: board }) as Room | null;
+        if (row?.id) return snapshot(row, "white", credential);
+      }
+      return reply({ error: "Could not reserve a room. Try again." }, 503);
     }
-    if (body.action === "join") {
-      const code = body.joinCode?.trim().toUpperCase();
-      if (!code || !/^[A-Z2-9]{5}$/.test(code)) return response({ error: "Enter a valid five-character game code." }, 400);
-      const { data: gameRow } = await admin.from("multiplayer_games").select("*").eq("join_code", code).maybeSingle();
-      if (!gameRow) return response({ error: "Game code not found." }, 404);
-      if (gameRow.status !== "waiting") return response({ error: "That game is no longer joinable." }, 409);
-      const token = randomToken();
-      const player = await admin.from("multiplayer_players").insert({ game_id: gameRow.id, side: "black", token_hash: await hashToken(token) });
-      if (player.error) return response({ error: "That game is already full." }, 409);
-      const state = gameRow.authoritative_state as GameState;
-      const { error } = await admin.from("multiplayer_games").update({ status: "active", updated_at: new Date().toISOString() }).eq("id", gameRow.id).eq("status", "waiting");
-      if (error) throw error;
-      await broadcast(gameRow.id, "opponent_joined", { status: "active" });
-      return response({ gameId: gameRow.id, joinCode: code, token, side: "black", stateVersion: 0, ...privateState(state, "black", "active") });
+
+    const digest = await hash(body.token);
+    const fresh = async (columns: string) => {
+      let match = await lookup(body.gameId, digest, columns);
+      if (match && active(match.row) && Date.parse(match.row.deadline) <= Date.now()) {
+        await rpc("fair_expire", { p_id: body.gameId });
+        match = await lookup(body.gameId, digest, columns);
+      }
+      return match;
+    };
+    if (body.action === "state") {
+      const match = await fresh(meta);
+      if (!match) return denied();
+      if (match.row.version === body.knownVersion) return reply({ unchanged: true, stateVersion: match.row.version });
+      const full = await fresh(meta + ",board");
+      return full ? snapshot(full.row, full.side) : denied();
     }
-    if (!body.gameId || !body.token) return response({ error: "Missing game session." }, 401);
-    const player = await findPlayer(body.gameId, body.token);
-    if (!player) return response({ error: "Invalid game session." }, 401);
-    await admin.from("multiplayer_players").update({ connected: body.action !== "disconnect", last_seen_at: new Date().toISOString() }).eq("game_id", body.gameId).eq("side", player.side);
-    const gameRow = await gameFor(body.gameId);
-    if (body.action === "disconnect") { await broadcast(body.gameId, "presence", { side: player.side, connected: false }); return response({ ok: true }); }
-    if (body.action === "state") return response({ gameId: body.gameId, side: player.side, ...privateState(gameRow.authoritative_state, player.side, gameRow.status as "waiting" | "active" | "finished" | "abandoned"), stateVersion: gameRow.state_version });
-    if (body.action !== "move" || !body.move) return response({ error: "Unsupported action." }, 400);
-    if (gameRow.status !== "active") return response({ error: "Game is not active." }, 409);
-    if (gameRow.turn !== player.side) return response({ error: "It is not your turn." }, 409);
-    if (body.expectedVersion !== gameRow.state_version) return response({ error: "Stale game state. Resynchronize and try again." }, 409);
-    const next = applyMove(gameRow.authoritative_state, body.move);
-    if (!next) return response({ error: "Illegal move." }, 422);
-    const nextStatus = next.status === "over" ? "finished" : "active";
-    const update = await admin.from("multiplayer_games").update({ authoritative_state: next, public_state: publicState(next), state_version: gameRow.state_version + 1, status: nextStatus, turn: next.turn, winner: next.winner ?? null, reason: next.reason ?? null, updated_at: new Date().toISOString() }).eq("id", body.gameId).eq("state_version", gameRow.state_version).eq("turn", player.side).eq("status", "active").select("state_version").maybeSingle();
-    if (update.error || !update.data) return response({ error: "Move conflicted with another update. Resynchronize." }, 409);
-    await broadcast(body.gameId, "state", { publicState: publicState(next), stateVersion: gameRow.state_version + 1, status: nextStatus, turn: next.turn, winner: next.winner, reason: next.reason });
-    return response({ gameId: body.gameId, side: player.side, stateVersion: gameRow.state_version + 1, ...privateState(next, player.side, nextStatus) });
-  } catch (error) {
-    console.error(error);
-    return response({ error: error instanceof Error ? error.message : "Unexpected multiplayer error." }, 500);
+
+    const match = await fresh(meta + ",board");
+    if (!match) return denied();
+    const { row, side } = match;
+    if (!await rpc("fair_limit", { p_scope: "seat:" + digest, p_limit: 60 })) {
+      return reply({ error: "Too many move requests. Try again in a minute." }, 429);
+    }
+    let next: GameState | undefined;
+    if (body.action === "move" && row.version === body.expectedVersion) {
+      if (row.status !== "active" || row.board.turn !== side) return conflict();
+      next = applyMove(row.board, body.move) ?? undefined;
+      if (!next || next.lastMove?.promotion !== body.move.promotion) return reply({ error: "Illegal move or promotion." }, 422);
+      next = compactBoard(next);
+    }
+    const result = await rpc("fair_commit", {
+      p_id: body.gameId, p_hash: digest, p_request: body.requestId, p_version: body.expectedVersion,
+      p_intent: body.action === "move" ? body.move : { action: "resign" },
+      p_board: next ?? null, p_winner: next?.winner ?? null, p_reason: next?.reason ?? null,
+    });
+    if (result !== "ok") return result === "unauthorized" ? denied() : conflict();
+    const committed = await lookup(body.gameId, digest, meta);
+    if (!committed) return denied();
+    if (row.version === body.expectedVersion && committed.row.version === body.expectedVersion + 1) {
+      return snapshot({ ...committed.row, board: next ?? row.board }, side);
+    }
+    const current = await lookup(body.gameId, digest, meta + ",board");
+    return current ? snapshot(current.row, current.side) : denied();
+  } catch {
+    return reply({ error: "Multiplayer is temporarily unavailable." }, 503);
   }
 });

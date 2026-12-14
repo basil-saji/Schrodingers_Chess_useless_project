@@ -1,8 +1,8 @@
 import {applyMove, inspectImmediateReplyLoss, inspectPublicThreats, legalMoves, sampledWorlds,
-  type BeliefState, type GameState, type Move, type Power, type PublicState, type RandomSource} from '../../game/engine';
-import {geometricThreatProbability, type ThreatHypothesis} from '../threatBelief';
-import {fromUci,toUci} from './position';
-import type {UciLine} from './uci';
+  type BeliefState, type GameState, type Move, type Power, type PublicState, type RandomSource} from '../../game/engine.ts';
+import {geometricThreatProbability, type ThreatHypothesis} from '../threatBelief.ts';
+import {fromUci,toUci} from './position.ts';
+import type {UciLine} from './searchTypes.ts';
 
 export type MateAssessment='sampled mate'|'sampled consensus'|'verified immediate mate'|'mate-in-one counterexample';
 type Trial={state:GameState;weight:number;line:UciLine};

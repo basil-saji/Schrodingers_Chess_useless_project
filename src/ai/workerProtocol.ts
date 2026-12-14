@@ -1,6 +1,6 @@
-import type {AiSearchReport, BeliefState, PublicState} from '../game/engine';
-import type {BackendName} from './fairy/search';
-import type {FairyPreset} from './fairy/config';
+import type {AiSearchReport, BeliefState, PublicState} from '../game/engine.ts';
+import type {BackendName} from './fairy/searchTypes.ts';
+import type {FairyPreset} from './fairy/config.ts';
 
 export const AI_WORKER_PROTOCOL = 6;
 export const workerClock = () => (Number.isFinite(performance.timeOrigin)

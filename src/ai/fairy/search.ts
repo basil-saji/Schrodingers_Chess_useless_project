@@ -8,28 +8,10 @@ import {defaultTacticalVerification,fairyPreset} from './config';
 import {fairySafetyAlternatives, screenFairyRoots} from './royalSafety';
 import {assessMate,verifyTacticalCandidate,type MateAssessment,type TacticalCandidate,type TacticalRun} from './tacticalVerification';
 
-export type BackendName='legacy'|'fairy';
+import type { BackendName, FairyRun } from './searchTypes';
+export type { BackendName, FairyRun } from './searchTypes';
 export type DecisionBackend=(state:PublicState,beliefs:BeliefState,options:AiSearchOptions)=>Promise<AiSearchReport>;
 export const legacyBackend:DecisionBackend=chooseAiMoveReport;
-export type FairyRun={
-  requested:'fairy'; used:BackendName; version:string; reason?:string;
-  fallbackCategory?:'incompatible'|'initialization'|'sampling'|'coverage'|'budget'|'engine'|'invalid-result';
-  sampled:number; distinct:number; compatible:number; startupMs?:number; wallMs:number;
-  terminalWorlds?:number;
-  capturedRoyalExclusions?:number;
-  discovery:number; crossWorld:number; rootChecks:number;
-  targetWorlds?:number; budgetMs?:number; analysisMs?:number; candidateCoverage?:number; ranked?:string[];
-  discoveryMs?:number; evaluationMs?:number; singleWorldPass?:boolean;
-  royalScreen?:{ms:number; screened:number; probes:number; candidates:{move:string; coverage:number; risk?:number;
-    method?:string; threats:string[]; stressIllegal:number; targetedLegal:boolean}[]};
-  alternatives?:{move:string; source:'representative'|'targeted'|'public geometry'}[];
-  lateReplies?:number; maxReplyDrainMs?:number;
-  mate?:MateAssessment;
-  verification?:TacticalRun;
-  concealment?:{model:'public movement'; elapsedMs:number; baseline:string; baselineBits?:number; selectedBits?:number; changed:boolean};
-  selected?: {move:string;utility:number;worlds:{weight:number;score:UciLine['score'];depth:number;pv:string[]}[]};
-};
-
 type Trial={position:ResolvedPosition;state:GameState; occurrences:number};
 const scoreUtility=(score:UciLine['score'])=>score.kind==='mate'
   ? (score.value>0?1:-1)*(1-Math.min(50,Math.abs(score.value))*.001)

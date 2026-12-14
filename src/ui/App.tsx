@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { applyAiIntent, applyMove, createBeliefs, createGame, forfeitGame, inCheck, legalMoves, moveKey, toPublicState, updateBeliefs, workerFallbackReport, type AiSearchReport, type BeliefState, type GameState, type Move, type Piece, type Power, type Side } from '../game/engine';
 import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } from '../ai/searchExplanation';
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
+import { loadSeat } from '../multiplayer/api';
 import { MultiplayerGame } from './MultiplayerGame';
 import { MatchMoveTable, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
@@ -30,7 +31,7 @@ export function App() {
     try { return localStorage.getItem('schrodinger-sound-muted') === 'true'; }
     catch { return false; }
   });
-  const [screen,setScreen] = useState<'landing'|'game'|'over'|'multiplayer'>('landing');
+  const [screen,setScreen] = useState<'landing'|'game'|'over'|'multiplayer'>(() => loadSeat() ? 'multiplayer' : 'landing');
   const [showResult,setShowResult] = useState(false);
   const [game,setGame] = useState<GameState|null>(null);
   const [playerSide,setPlayerSide] = useState<Side>('white');
@@ -71,20 +72,13 @@ export function App() {
     </button>
   );
 
-  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen('landing'); };
+  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen(() => loadSeat() ? 'multiplayer' : 'landing'); };
   const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; epochRef.current += 1; aiWorker.reset(); };
   }, [aiWorker]);
-  useEffect(() => {
-    if (screen!=='landing') return;
-    let visible=true;
-    void aiWorker.prepareFairy().then(result=>{
-      if(visible) setEngineStatus('kind' in result?'unavailable':'ready');
-    });
-    return ()=>{visible=false;};
-  }, [aiWorker,screen]);
+
   useEffect(() => {
     if (screen !== 'game' || game?.status !== 'over') return;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -118,7 +112,13 @@ export function App() {
     setPlayerSide(side); setGame(next); setOpening(next); setBeliefs(initialBeliefs); setTelemetry([]);
     setSelected(null); setMoves([]); setPromotionMove(null); setThinking(false); setScreen('game');
     if (side === 'black') void makeAiMove(next,initialBeliefs,aiSide);
-    else void aiWorker.prepareFairy(epochRef.current);
+    else {
+      const epoch = epochRef.current;
+      setEngineStatus('warming');
+      void aiWorker.prepareFairy(epoch).then(result => {
+        if (epoch === epochRef.current) setEngineStatus('kind' in result ? 'unavailable' : 'ready');
+      });
+    }
   };
   const makeAiMove = async (current:GameState,currentBeliefs:BeliefState,aiSide:Side,started=performance.now()) => {
     setThinking(true);

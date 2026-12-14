@@ -1,4 +1,4 @@
-import type {Power, RandomSource} from '../game/engine';
+import type {Power, RandomSource} from '../game/engine.ts';
 
 export const beliefPowers = ['pawn', 'knight', 'bishop', 'rook', 'queen', 'king'] as const;
 export const originalInventory = [8, 2, 2, 2, 1, 1] as const;

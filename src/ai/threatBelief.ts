@@ -1,6 +1,6 @@
-import type {BeliefDistribution, Power} from '../game/engine';
-import {eventProbability, type BeliefMemory} from './beliefMemory';
-import {powerBit} from './jointBelief';
+import type {BeliefDistribution, Power} from '../game/engine.ts';
+import {eventProbability, type BeliefMemory} from './beliefMemory.ts';
+import {powerBit} from './jointBelief.ts';
 
 export type ThreatHypothesis = {id: string; target: string; power: Power; royal: boolean; marginal: number};
 

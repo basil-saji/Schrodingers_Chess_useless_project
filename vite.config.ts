@@ -33,9 +33,9 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: {globPatterns:['**/*.{js,css,html,ico,png,svg,webmanifest,wasm}'],globIgnores:['fairy-source/**']},
+      workbox: {globPatterns:['**/*.{js,css,html,ico,png,svg,webmanifest,wasm}'],globIgnores:['fairy-source/**', '**/ai.worker-*', '**/fairy-schrodinger-*'], runtimeCaching:[{urlPattern:/\/assets\/(?:ai\.worker|fairy-schrodinger)-[^/]+$/,handler:'CacheFirst',options:{cacheName:'fairy-engine',expiration:{maxEntries:6,maxAgeSeconds:2592000}}}]},
       manifest: {
-        name: "Schrödinger's Chess",
+        name: "Schr?dinger's Chess",
         short_name: 'Schrodinger Chess',
         description: 'Human versus AI chess with hidden movement powers.',
         theme_color: '#1d2733',

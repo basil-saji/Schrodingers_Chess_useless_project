@@ -2,9 +2,10 @@ import workerAsset from './vendor/fairy-schrodinger.js?url&no-inline';
 import wasmAsset from './vendor/fairy-schrodinger.wasm?url&no-inline';
 import type {ResolvedPosition} from './position';
 
+import type { UciLine } from './searchTypes';
+export type { UciScore, UciLine } from './searchTypes';
+
 export const fairyVersion='Fairy-Stockfish 718ebc6 · Schrodinger classical v1';
-export type UciScore={kind:'cp'|'mate'; value:number};
-export type UciLine={score:UciScore; depth:number; nodes:number; pv:string[]};
 export type UciAnalysis={best:string; lines:UciLine[]; drainMs:number};
 
 export function parseInfo(line:string):{index:number;line:UciLine}|undefined {

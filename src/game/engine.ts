@@ -1,8 +1,8 @@
-import {initialMemory, inferMemory, inspectMemory, matchesEvents, projectMemory, remember, type BeliefInspection, type BeliefMemory, type RosterPiece} from '../ai/beliefMemory';
-import {allPowerMask, powerBit, type PowerEvent} from '../ai/jointBelief';
-import {geometricThreatProbability, threatHypotheses, type ThreatHypothesis} from '../ai/threatBelief';
-import type {WorkerFailure, WorkerStage} from '../ai/workerProtocol';
-import type {BackendName, FairyRun} from '../ai/fairy/search';
+import {initialMemory, inferMemory, inspectMemory, matchesEvents, projectMemory, remember, type BeliefInspection, type BeliefMemory, type RosterPiece} from '../ai/beliefMemory.ts';
+import {allPowerMask, powerBit, type PowerEvent} from '../ai/jointBelief.ts';
+import {geometricThreatProbability, threatHypotheses, type ThreatHypothesis} from '../ai/threatBelief.ts';
+import type {WorkerFailure, WorkerStage} from '../ai/workerProtocol.ts';
+import type {BackendName, FairyRun} from '../ai/fairy/searchTypes.ts';
 
 export type Side = 'white' | 'black';
 export type Power = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
@@ -1905,12 +1905,12 @@ export type AiDecisionDiagnostics = {
   layers?:Array<{depth:number;allocated:number;completed:number}>;
   usablePartialDepth?:number;
   workerExecution?:{stage:WorkerStage; failure?:WorkerFailure; ready:boolean; runtime:string; recovered:boolean; checkpoint:boolean};
-  fairyReady?:import('../ai/workerProtocol').FairyReady;
+  fairyReady?:import('../ai/workerProtocol.ts').FairyReady;
   decisionPath?:'search'|'degraded-search'|'safety-alternative'|'tactical-fallback'|'legal-fallback';
   diagnosticsError?:string;
   belief?: {snapshot:BeliefInspection; sampling:string; worlds:Power[][]; threatMs:number; selectedRisk?:BeliefRisk} & BeliefWork;
 };
-export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean; fairyPreset?:import('../ai/fairy/config').FairyPreset; tacticalVerification?:boolean;
+export type AiSearchOptions = { random?:RandomSource; timeBudgetMs?:number; graceMs?:number; planning?:boolean; safety?:'one-recapture'|'exchange'; diagnostics?:boolean; posterior?:BeliefPosterior; rootSelection?:'adaptive'|'full'; quietChecks?:boolean; fullLeafEvaluation?:boolean; cancelled?:()=>boolean; concealment?:boolean; fairyPreset?:import('../ai/fairy/config.ts').FairyPreset; tacticalVerification?:boolean;
   experimentalRootPolicy?:ExperimentalRootPolicy; threatDirected?:boolean; experimentalTerminalValidation?:TerminalValidationMode;
   progress?:(stage:WorkerStage,checkpoint?:AiSearchReport)=>void };
 

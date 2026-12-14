@@ -1,0 +1,4 @@
+project_id = "schrodingers-chess"
+
+[functions.multiplayer]
+verify_jwt = false

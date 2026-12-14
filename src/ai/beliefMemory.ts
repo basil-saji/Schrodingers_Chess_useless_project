@@ -1,5 +1,5 @@
-import type {Move, Power, PublicPiece, Square} from '../game/engine';
-import {allPowerMask, beliefPowers, inferAssignments, powerBit, powersInMask, type PowerEvent} from './jointBelief';
+import type {Move, Power, PublicPiece, Square} from '../game/engine.ts';
+import {allPowerMask, beliefPowers, inferAssignments, powerBit, powersInMask, type PowerEvent} from './jointBelief.ts';
 
 export type RosterPiece = Pick<PublicPiece, 'id' | 'side' | 'visual' | 'initialSquare'>;
 type Evidence = {ply: number; reason: string; pieces: PowerEvent; check?: boolean};

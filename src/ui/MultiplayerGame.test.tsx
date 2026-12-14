@@ -6,12 +6,13 @@ import { createMultiplayerGame, syncMultiplayerGame } from '../multiplayer/api';
 import { MultiplayerGame } from './MultiplayerGame';
 
 vi.mock('../lib/supabase', () => ({ supabase: null }));
-vi.mock('../multiplayer/api', () => ({
+vi.mock('../multiplayer/api', async importOriginal => ({
+  ...await importOriginal<typeof import('../multiplayer/api')>(),
   createMultiplayerGame: vi.fn(),
   syncMultiplayerGame: vi.fn(),
-  disconnectMultiplayerGame: vi.fn(),
+
   joinMultiplayerGame: vi.fn(),
-  submitMultiplayerMove: vi.fn(),
+  mutateMultiplayerGame: vi.fn(),
 }));
 
 // @ts-expect-error React act environment flag
@@ -19,13 +20,13 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 it('shows the room code in the waiting room and renders a restored online match', async () => {
   const code = 'K7P4X';
-  const sessionKey = 'schrodinger-multiplayer-session';
+  const sessionKey = 'schrodinger-multiplayer-seat';
   const session = {
     gameId: 'test-room', joinCode: code, side: 'white' as const, token: 'test-token',
-    stateVersion: 0, state: toPublicState(createGame(() => 0.1), 'white'), legalMoves: {},
+    topic: 'test-topic', deadline: '2099-01-01', stateVersion: 0, state: toPublicState(createGame(() => 0.1), 'white'), legalMoves: {},
   };
   vi.mocked(createMultiplayerGame).mockResolvedValue({ ...session, status: 'waiting' });
-  vi.mocked(syncMultiplayerGame).mockResolvedValue({ ...session, status: 'active' });
+  vi.mocked(syncMultiplayerGame).mockResolvedValue({ ...session, status: 'active', stateVersion: 1 });
   const container = document.createElement('div');
   const root = createRoot(container);
   const onExit = vi.fn();
