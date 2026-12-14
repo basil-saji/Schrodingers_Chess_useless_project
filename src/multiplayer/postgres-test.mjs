@@ -69,5 +69,58 @@ assert.deepEqual((await sql('select status from fair_rooms order by status')).ma
 await db.exec("update fair_rooms set deadline=now()-interval '1 second'; select fair_cleanup()");
 assert.deepEqual(await sql('select * from fair_receipts'), []);
 assert.deepEqual(await sql('select * from fair_rooms'), []);
+const legacy = await create('WXYZ2', 'white-v2');
+const additive = await readFile(new URL('../../supabase/migrations/20261214000200_fair_match_actions.sql', import.meta.url), 'utf8');
+await db.exec(additive);
+await sql("select fair_join('WXYZ2','black-v2')");
+const mutate = async (seat, version, action, { id = crypto.randomUUID(), board = null, room = legacy.id } = {}) =>
+  (await sql('select fair_commit_v2($1,$2,$3,$4,$5,$6,null,null) as r',
+    [room, seat, id, version, JSON.stringify(action), board]))[0].r;
+const action = (value) => ({ action: value });
+const read = async (seat, since) => (await sql('select fair_read($1,$2,$3) as data', [legacy.id, seat, since]))[0].data;
+const offerId = crypto.randomUUID();
+assert.equal((await mutate('white-v2', 1, action('draw-offer'), { id: offerId })).draw_offer, 'white');
+assert.equal((await mutate('white-v2', 1, action('draw-offer'), { id: offerId })).result, 'retry');
+assert.equal((await mutate('black-v2', 1, action('draw-offer'))).result, 'conflict');
+assert.equal((await mutate('white-v2', 2, action('draw-accept'))).result, 'conflict');
+assert.equal((await mutate('black-v2', 2, action('draw-withdraw'))).result, 'conflict');
+assert.equal((await mutate('black-v2', 2, action('draw-decline'))).draw_offer, null);
+assert.equal((await mutate('black-v2', 3, action('draw-offer'))).draw_offer, 'black');
+assert.equal((await mutate('black-v2', 4, action('draw-withdraw'))).draw_offer, null);
+assert.equal((await mutate('white-v2', 5, action('draw-offer'))).draw_offer, 'white');
+const played = { from: { row: 6, col: 0 }, to: { row: 5, col: 0 }, pieceId: 'white-pawn-0' };
+const persisted = JSON.stringify({ ...JSON.parse(next), lastMove: played });
+const moveResult = await mutate('white-v2', 6, JSON.parse(intent), { board: persisted });
+assert.equal(moveResult.draw_offer, 'white');
+assert.deepEqual(moveResult.moves, [played]);
+assert(!Object.hasOwn(moveResult, 'board'));
+assert.deepEqual((await read('black-v2', 6)).moves, [played]);
+assert.deepEqual(await read('black-v2', 7), { unchanged: true, version: 7 });
+assert.equal(await read('fake', null), null);
+const counter = { ...played, pieceId: 'black-pawn-0' };
+assert.equal((await mutate('black-v2', 7, JSON.parse(intent), {
+  board: JSON.stringify({ ...JSON.parse(board), lastMove: counter }),
+})).draw_offer, null);
+assert.equal((await mutate('white-v2', 8, action('draw-offer'))).result, 'ok');
+const accepted = await mutate('black-v2', 9, action('draw-accept'));
+assert.equal(accepted.winner, null);
+assert.equal(accepted.reason, 'Draw by agreement');
+assert.equal(accepted.status, 'finished');
+assert.deepEqual((await read('white-v2', null)).moves, [played, counter]);
+assert.equal((await mutate('white-v2', 10, action('resign'))).result, 'conflict');
+
+for (const [code, player, winner] of [['AAAAA','white','black'], ['BBBBB','black','white']]) {
+  const room = await create(code, code + 'white');
+  await sql('select fair_join($1,$2)', [code, code + 'black']);
+  const result = await mutate(code + player, 1, action('resign'), { room: room.id });
+  assert.equal(result.winner, winner);
+  assert.equal(result.reason, 'Resignation');
+}
+const waitingV2 = await create('KKKKK','host');
+assert.equal((await mutate('host', 0, action('close'), { room: waitingV2.id })).status, 'abandoned');
+assert.equal((await sql("select * from fair_join('KKKKK','late')"))[0].id, null);
+await db.exec('set role anon');
+await assert.rejects(read('white-v2', 0), /permission denied/);
+await db.exec('reset role');
 console.log('PostgreSQL migration, mutations, permissions, and cleanup passed (local PostgreSQL WASM)');
 await db.close();

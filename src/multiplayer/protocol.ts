@@ -3,9 +3,11 @@ import type { Move, Square } from '../game/engine.ts';
 type Seat = { gameId: string; token: string };
 type Mutation = Seat & { requestId: string; expectedVersion: number };
 type Intent = Pick<Move, 'from' | 'to' | 'promotion'>;
+const roomActions = ['resign', 'close', 'draw-offer', 'draw-accept', 'draw-decline', 'draw-withdraw'] as const;
+export type RoomAction = typeof roomActions[number];
 export type MultiplayerRequest = { action: 'create'; attempt: string } | { action: 'join'; joinCode: string; attempt: string } |
   (Seat & { action: 'state'; knownVersion?: number }) |
-  (Mutation & ({ action: 'move'; move: Intent } | { action: 'resign' }));
+  (Mutation & ({ action: 'move'; move: Intent } | { action: RoomAction }));
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const token = /^[0-9a-f]{64}$/;
@@ -35,7 +37,7 @@ export function parseMultiplayerRequest(value: unknown): MultiplayerRequest | un
   if (!version(expectedVersion) || !matches(requestId, uuid)) return;
   const mutation = { ...seat, requestId, expectedVersion: expectedVersion as number };
   const keys = ['action', 'gameId', 'token', 'requestId', 'expectedVersion'];
-  if (action === 'resign' && shape(value, keys)) return { action, ...mutation };
+  if (roomActions.includes(action as RoomAction) && shape(value, keys)) return { action: action as RoomAction, ...mutation };
   if (action !== 'move' || !shape(value, [...keys, 'move']) || !shape(move, ['from', 'to', 'promotion'])) return;
   if (!square(move.from) || !square(move.to) || (move.promotion !== undefined && !promotions.includes(move.promotion as string))) return;
   return { action, ...mutation, move: move as Intent };

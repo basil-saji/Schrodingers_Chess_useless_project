@@ -27,7 +27,7 @@ describe('room sync', () => {
     sync.notify(3);
     version = 2;
     finish(true);
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(0);
     expect(refresh).toHaveBeenCalledTimes(2);
     version = 3;
     finish(true);

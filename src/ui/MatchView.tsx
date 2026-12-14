@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { applyMove, inCheck, royal, type GameState, type Move, type Piece, type Power, type Side, type Square } from '../game/engine';
+import { applyMove, inCheck, royal, type GameState, type Move, type Piece, type PublicPiece, type Power, type Side, type Square } from '../game/engine';
 import { ChessPiece } from './ChessPiece';
 import { ReplayIcon } from './ReplayIcon';
 import './match.css';
@@ -51,26 +51,28 @@ function useTurnClocks(turn: Side, running: boolean) {
   return seconds;
 }
 
-function Player({ side, human, active, seconds, captured }: {
-  side: Side; human: boolean; active: boolean; seconds: number; captured: Piece[];
+export function MatchPlayer({ side, human, active, seconds, captured, label, connection }: {
+  side: Side; human: boolean; active: boolean; seconds?: number; captured: Appearance[]; label?: string; connection?: string;
 }) {
   return (
     <div className={`match-player ${active ? 'is-active' : ''}`}>
       <div className="match-avatar"><ChessPiece type={human ? 'rook' : 'knight'} side={side} /></div>
       <div className="match-player-info">
-        <strong>{human ? 'You' : 'Schrödinger AI'}</strong>
+        <strong>{label ?? (human ? 'You' : 'Schrödinger AI')}</strong>
         <div className="match-captures" aria-label={captured.length ? `Captured ${captured.map(piece => piece.visual).join(', ')}` : undefined}>
           {captured.length ? captured.map(piece => <ChessPiece key={piece.id} type={piece.visual} side={piece.side} />) : <span>{title(side)}</span>}
         </div>
       </div>
-      <time className="match-clock" aria-label={`${human ? 'Your' : 'Computer'} time used ${clock(seconds)}`}>
+      {seconds === undefined ? connection && <span className="match-clock" role="status">{connection}</span> : <time className="match-clock" aria-label={`${human ? 'Your' : 'Computer'} time used ${clock(seconds)}`}>
         {active && <span aria-hidden="true" />}{clock(seconds)}
-      </time>
+      </time>}
     </div>
   );
 }
 
-function moveLabel(move: Move, initialPieces: Piece[]) {
+type Appearance = Pick<Piece, 'id' | 'side' | 'visual'>;
+
+function moveLabel(move: Move, initialPieces: Appearance[]) {
   if (move.isCastling) return move.to.col === 6 ? 'O-O' : 'O-O-O';
   const piece = initialPieces.find(unit => unit.id === move.pieceId);
   return (
@@ -81,21 +83,24 @@ function moveLabel(move: Move, initialPieces: Piece[]) {
   );
 }
 
-export function MatchMoveTable({ moves, initialPieces, currentPly, onSelect }: {
+export function MatchMoveTable({ moves, initialPieces, currentPly, onSelect, firstPly = 0 }: {
   moves: Move[];
-  initialPieces: Piece[];
+  initialPieces: Appearance[];
   currentPly?: number;
+  firstPly?: number;
   onSelect?: (ply: number) => void;
 }) {
+  const firstRow = Math.floor(firstPly / 2);
   return (
     <table>
       <thead><tr><th scope="col">#</th><th scope="col">White</th><th scope="col">Black</th></tr></thead>
       <tbody>
-        {Array.from({ length: Math.ceil(moves.length / 2) }, (_, row) => (
-          <tr key={row}>
-            <th scope="row">{row + 1}</th>
-            {[row * 2, row * 2 + 1].map(index => {
-              const move = moves[index];
+        {Array.from({ length: Math.ceil((firstPly + moves.length) / 2) - firstRow }, (_, offset) => (
+          <tr key={offset}>
+            <th scope="row">{firstRow + offset + 1}</th>
+            {[0, 1].map(color => {
+              const index = (firstRow + offset) * 2 + color;
+              const move = moves[index - firstPly];
               const current = currentPly === index + 1 ? 'step' : undefined;
               return (
                 <td key={index}>{move && (onSelect
@@ -111,15 +116,115 @@ export function MatchMoveTable({ moves, initialPieces, currentPly, onSelect }: {
   );
 }
 
+export function MatchHeader({ onExit, soundControl }: { onExit: () => void; soundControl?: ReactNode }) {
+  return (
+      <header className="match-header">
+        <button type="button" className="match-brand" onClick={onExit} aria-label="Return to main menu">
+          <ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong>
+        </button>
+        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}>Main menu</button></div>
+      </header>
+  );
+}
+
+export function MatchBoard({ pieces, lastMove, side, bottomSide, selected, legalTargets, checkSquare, live, canMove,
+  captured, captureSquare, ply, onSquare, onIllegalMove, className }: {
+  pieces: PublicPiece[]; lastMove?: Move; side: Side; bottomSide: Side; selected: PublicPiece | null;
+  legalTargets: Square[]; checkSquare?: Square; live: boolean; canMove: boolean;
+  captured?: Appearance; captureSquare?: Square; ply: number; className?: string;
+  onSquare: (row: number, col: number) => void; onIllegalMove?: () => void;
+}) {
+  const press = useRef<{ pointer: number; piece: PublicPiece; x: number; y: number; moved: boolean } | null>(null);
+  const skipClick = useRef(false);
+  const [drag, setDrag] = useState<{ piece: PublicPiece; x: number; y: number } | null>(null);
+  const orient = (index: number) => bottomSide === 'white' ? index : 7 - index;
+  const squares = new Map(pieces.map(piece => [name(piece.square), piece]));
+  const positionStyle = (square: Square) => ({
+    '--piece-row': orient(square.row),
+    '--piece-col': orient(square.col),
+  }) as CSSProperties;
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const start = press.current;
+    if (!start || start.pointer !== event.pointerId) return;
+    if (!start.moved) {
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
+      start.moved = true;
+      if (selected?.id !== start.piece.id) onSquare(start.piece.square.row, start.piece.square.col);
+    }
+    const board = event.currentTarget.getBoundingClientRect();
+    setDrag({ piece: start.piece, x: event.clientX - board.left, y: event.clientY - board.top });
+  };
+  const endDrag = (event: PointerEvent<HTMLDivElement>, drop: boolean) => {
+    const start = press.current;
+    if (!start || start.pointer !== event.pointerId) return;
+    press.current = null;
+    if (!start.moved) return;
+    setDrag(null);
+    skipClick.current = true;
+    if (!drop || !live) return;
+    const board = event.currentTarget.getBoundingClientRect();
+    const row = orient(Math.floor((event.clientY - board.top) * 8 / board.height));
+    const col = orient(Math.floor((event.clientX - board.left) * 8 / board.width));
+    if (legalTargets.some(target => equal(target, {row,col}))) onSquare(row, col);
+    else if (!equal(start.piece.square, {row,col})) onIllegalMove?.();
+  };
+  return (
+          <div className={['chess-board match-board chesscom-board', className].filter(Boolean).join(' ')} onPointerMove={moveDrag}
+            onPointerUp={event => endDrag(event, true)} onPointerCancel={event => endDrag(event, false)}>
+            {Array.from({ length: 64 }, (_, index) => {
+              const displayRow = Math.floor(index / 8), displayCol = index % 8;
+              const square = { row: orient(displayRow), col: orient(displayCol) };
+              const label = name(square), piece = squares.get(label);
+              const target = live && legalTargets.some(item => equal(item, square));
+              const last = lastMove && (equal(lastMove.from, square) || equal(lastMove.to, square));
+              const checked = checkSquare && equal(checkSquare, square);
+              const active = live && selected?.id === piece?.id && !!selected;
+              const description = piece
+                ? `${label}, ${piece.side} ${piece.visual}${piece.side === side && piece.power ? `, moves as ${piece.power}` : ''}`
+                : label;
+              const capture = target && (piece || (selected?.power === 'pawn' && square.col !== selected.square.col));
+              const canDrag = live && canMove && piece?.side === side;
+              return (
+                <button type="button" key={label} aria-label={description} title={piece?.side === side && piece.power ? `Moves as ${piece.power}` : undefined}
+                  aria-pressed={active || undefined}
+                  data-grabbable={canDrag || undefined}
+                  className={`match-square ${(displayRow + displayCol) % 2 ? 'is-dark' : 'is-light'}${last ? ' is-last' : ''}${active ? ' is-selected' : ''}${checked ? ' is-checked' : ''}`}
+                  onPointerDown={event => {
+                    skipClick.current = false;
+                    // A swipe on a piece should scroll the page on a phone.
+                    if (event.pointerType === 'touch' || !canDrag || !piece || !event.isPrimary || event.button !== 0) return;
+                    press.current = { pointer:event.pointerId, piece, x:event.clientX, y:event.clientY, moved:false };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onClick={event => {
+                    if (live && (!skipClick.current || event.detail === 0)) onSquare(square.row, square.col);
+                    skipClick.current = false;
+                  }}>
+                  {displayCol === 0 && <span className="board-rank">{8 - square.row}</span>}
+                  {displayRow === 7 && <span className="board-file">{files[square.col]}</span>}
+                  {target && <span className={capture ? 'match-target is-capture' : 'match-target'} />}
+                </button>
+              );
+            })}
+            <div className="match-piece-layer" aria-hidden="true">
+              {captured && captureSquare && <div key={`capture-${ply}`} className="match-piece captured-piece" style={positionStyle(captureSquare)}><ChessPiece type={captured.visual} side={captured.side} /></div>}
+              {pieces.map(piece => (
+                <div key={piece.id} className="match-piece" style={positionStyle(piece.square)} hidden={drag?.piece.id === piece.id}>
+                  <ChessPiece type={piece.visual} side={piece.side} />
+                </div>
+              ))}
+              {drag && <div className="match-drag-piece" style={{left:drag.x,top:drag.y}}><ChessPiece type={drag.piece.visual} side={drag.piece.side} /></div>}
+            </div>
+          </div>
+  );
+}
+
 export function MatchView({ game, opening, side, selected, legalTargets, thinking, promotion, onSquare, onPromote, onExit, onForfeit, soundControl, onIllegalMove, developerPanel }: MatchProps) {
   const [reviewPly, setReviewPly] = useState<number | null>(null);
   const [panel, setPanel] = useState<'moves' | 'powers'>('moves');
   const [flipped, setFlipped] = useState(false);
   const [playingReplay, setPlayingReplay] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
-  const press = useRef<{ pointer: number; piece: Piece; x: number; y: number; moved: boolean } | null>(null);
-  const skipClick = useRef(false);
-  const [drag, setDrag] = useState<{ piece: Piece; x: number; y: number } | null>(null);
   const total = game.history.length;
   const times = useTurnClocks(game.turn, game.status === 'playing');
   const live = game.status === 'over' || reviewPly === null || reviewPly === total;
@@ -159,8 +264,6 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
   }, [playingReplay, shownPly, total, game.status]);
 
   const bottomSide = flipped ? opposite(side) : side;
-  const orient = (index: number) => bottomSide === 'white' ? index : 7 - index;
-  const squares = new Map(shown.pieces.map(piece => [name(piece.square), piece]));
   const checkedSide = shown.status === 'over' ? shown.turn : side;
   const ownCheck = inCheck(shown, checkedSide) ? royal(shown, checkedSide)?.square : undefined;
   const missing = opening.pieces.filter(piece => !shown.pieces.some(unit => unit.id === piece.id));
@@ -168,10 +271,6 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
   const captureSquare = captured && game.lastMove
     ? { row: game.lastMove.isEnPassant ? game.lastMove.from.row : game.lastMove.to.row, col: game.lastMove.to.col }
     : undefined;
-  const positionStyle = (square: Square) => ({
-    '--piece-row': orient(square.row),
-    '--piece-col': orient(square.col),
-  }) as CSSProperties;
   const goTo = (ply: number) => {
     setPlayingReplay(false);
     setReviewPly(ply >= total ? null : Math.max(0, ply));
@@ -181,97 +280,22 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
     setPlayingReplay(!playingReplay);
   };
   const playerRow = (player: Side) => (
-    <Player side={player} human={player === side} active={live && game.status === 'playing' && game.turn === player}
+    <MatchPlayer side={player} human={player === side} active={live && game.status === 'playing' && game.turn === player}
       seconds={times[player]} captured={missing.filter(piece => piece.side !== player)} />
   );
   const reviewKey = (key: string) => {
     if (key === 'ArrowLeft') goTo(shownPly - 1);
     if (key === 'ArrowRight') goTo(shownPly + 1);
   };
-  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const start = press.current;
-    if (!start || start.pointer !== event.pointerId) return;
-    if (!start.moved) {
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
-      start.moved = true;
-      if (selected?.id !== start.piece.id) onSquare(start.piece.square.row, start.piece.square.col);
-    }
-    const board = event.currentTarget.getBoundingClientRect();
-    setDrag({ piece: start.piece, x: event.clientX - board.left, y: event.clientY - board.top });
-  };
-  const endDrag = (event: PointerEvent<HTMLDivElement>, drop: boolean) => {
-    const start = press.current;
-    if (!start || start.pointer !== event.pointerId) return;
-    press.current = null;
-    if (!start.moved) return;
-    setDrag(null);
-    skipClick.current = true;
-    if (!drop || !live) return;
-    const board = event.currentTarget.getBoundingClientRect();
-    const row = orient(Math.floor((event.clientY - board.top) * 8 / board.height));
-    const col = orient(Math.floor((event.clientX - board.left) * 8 / board.width));
-    if (legalTargets.some(target => equal(target, {row,col}))) onSquare(row, col);
-    else if (!equal(start.piece.square, {row,col})) onIllegalMove?.();
-  };
-
   return (
     <main className="match-screen">
-      <header className="match-header">
-        <button type="button" className="match-brand" onClick={onExit} aria-label="Return to main menu">
-          <ChessPiece type="knight" side="white" /><strong>Schrödinger’s Chess</strong>
-        </button>
-        <div className="match-header-controls">{soundControl}<button type="button" className="match-menu game-button" onClick={onExit}>Main menu</button></div>
-      </header>
+      <MatchHeader onExit={onExit} soundControl={soundControl} />
       <div className="match-layout">
         <section className="match-board-column" aria-label="Singleplayer board">
           {playerRow(opposite(bottomSide))}
-          <div className="chess-board match-board chesscom-board" onPointerMove={moveDrag}
-            onPointerUp={event => endDrag(event, true)} onPointerCancel={event => endDrag(event, false)}>
-            {Array.from({ length: 64 }, (_, index) => {
-              const displayRow = Math.floor(index / 8), displayCol = index % 8;
-              const square = { row: orient(displayRow), col: orient(displayCol) };
-              const label = name(square), piece = squares.get(label);
-              const target = live && legalTargets.some(item => equal(item, square));
-              const last = shown.lastMove && (equal(shown.lastMove.from, square) || equal(shown.lastMove.to, square));
-              const checked = ownCheck && equal(ownCheck, square);
-              const active = live && selected?.id === piece?.id && !!selected;
-              const description = piece
-                ? `${label}, ${piece.side} ${piece.visual}${piece.side === side ? `, moves as ${piece.power}` : ''}`
-                : label;
-              const capture = target && (piece || (selected?.power === 'pawn' && square.col !== selected.square.col));
-              const canDrag = live && game.status === 'playing' && game.turn === side && !thinking && !promotion && piece?.side === side;
-              return (
-                <button type="button" key={label} aria-label={description} title={piece?.side === side ? `Moves as ${piece.power}` : undefined}
-                  aria-pressed={active || undefined}
-                  data-grabbable={canDrag || undefined}
-                  className={`match-square ${(displayRow + displayCol) % 2 ? 'is-dark' : 'is-light'}${last ? ' is-last' : ''}${active ? ' is-selected' : ''}${checked ? ' is-checked' : ''}`}
-                  onPointerDown={event => {
-                    skipClick.current = false;
-                    // A swipe on a piece should scroll the page on a phone.
-                    if (event.pointerType === 'touch' || !canDrag || !piece || !event.isPrimary || event.button !== 0) return;
-                    press.current = { pointer:event.pointerId, piece, x:event.clientX, y:event.clientY, moved:false };
-                    event.currentTarget.setPointerCapture(event.pointerId);
-                  }}
-                  onClick={event => {
-                    if (live && (!skipClick.current || event.detail === 0)) onSquare(square.row, square.col);
-                    skipClick.current = false;
-                  }}>
-                  {displayCol === 0 && <span className="board-rank">{8 - square.row}</span>}
-                  {displayRow === 7 && <span className="board-file">{files[square.col]}</span>}
-                  {target && <span className={capture ? 'match-target is-capture' : 'match-target'} />}
-                </button>
-              );
-            })}
-            <div className="match-piece-layer" aria-hidden="true">
-              {captured && captureSquare && <div key={`capture-${total}`} className="match-piece captured-piece" style={positionStyle(captureSquare)}><ChessPiece type={captured.visual} side={captured.side} /></div>}
-              {shown.pieces.map(piece => (
-                <div key={piece.id} className="match-piece" style={positionStyle(piece.square)} hidden={drag?.piece.id === piece.id}>
-                  <ChessPiece type={piece.visual} side={piece.side} />
-                </div>
-              ))}
-              {drag && <div className="match-drag-piece" style={{left:drag.x,top:drag.y}}><ChessPiece type={drag.piece.visual} side={drag.piece.side} /></div>}
-            </div>
-          </div>
+          <MatchBoard pieces={shown.pieces} lastMove={shown.lastMove} bottomSide={bottomSide} side={side} selected={selected}
+            legalTargets={legalTargets} checkSquare={ownCheck} live={live} canMove={game.status === 'playing' && game.turn === side && !thinking && !promotion}
+            captured={captured} captureSquare={captureSquare} ply={total} onSquare={onSquare} onIllegalMove={onIllegalMove} />
           {playerRow(bottomSide)}
         </section>
 
@@ -343,5 +367,31 @@ export function MatchView({ game, opening, side, selected, legalTargets, thinkin
         </div>
       )}
     </main>
+  );
+}
+
+export function MatchOutcome({ heading, reason, side, onReview, onPlay, onMenu, playLabel = 'Play again' }: {
+  heading: string; reason: string; side: Side; onReview: () => void; onPlay: () => void; onMenu?: () => void; playLabel?: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.open = true;
+    }
+  }, []);
+  return (
+    <dialog ref={ref} className="match-result-dialog" aria-labelledby="match-outcome" aria-describedby="match-end-reason"
+      onCancel={event => { event.preventDefault(); onReview(); }}>
+      <div className="match-result-piece"><ChessPiece type="king" side={side} /></div>
+      <h2 id="match-outcome">{heading}</h2>
+      <p id="match-end-reason">{reason}</p>
+      <div className="match-result-actions">
+        <button type="button" className="game-button game-button-primary" autoFocus onClick={onReview}>Review game</button>
+        <button type="button" className="game-button" onClick={onPlay}>{playLabel}</button>
+        {onMenu && <button type="button" className="game-button" onClick={onMenu}>Main menu</button>}
+      </div>
+    </dialog>
   );
 }

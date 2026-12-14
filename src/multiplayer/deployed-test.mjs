@@ -26,7 +26,7 @@ const create = { action: 'create', attempt: attempt() };
 const created = await call(create);
 assert.equal(created.status, 200);
 const white = created.data;
-assert.deepEqual(await call(create), created);
+assert.equal((await call(create)).data.token, white.token);
 privateView(white, 'white');
 const direct = await fetch(url + '/rest/v1/fair_rooms?select=*', { headers });
 assert([401, 403, 404].includes(direct.status));
@@ -52,7 +52,7 @@ try {
   assert.deepEqual(joins.map(result => result.status).sort(), [200, 404]);
   const winner = joins.find(result => result.status === 200);
   const black = winner.data;
-  assert.deepEqual(await call(winner.request), { status: 200, data: black });
+  assert.equal((await call(winner.request)).data.token, black.token);
   privateView(black, 'black');
   await waitForNotice(1);
   const front = (await call({ action: 'state', ...seat(white) })).data;
@@ -78,14 +78,22 @@ try {
     status: 200, data: { unchanged: true, stateVersion: accepted.stateVersion },
   });
   await client.removeChannel(channel);
-  const resignation = await call({
-    action: 'resign', ...seat(black), expectedVersion: accepted.stateVersion, requestId: crypto.randomUUID(),
+  const offer = await call({
+    action: 'draw-offer', ...seat(black), expectedVersion: accepted.stateVersion, requestId: crypto.randomUUID(),
   });
-  assert.equal(resignation.status, 200);
-  assert.equal(resignation.data.winner, 'white');
-  const restored = await call({ action: 'state', ...seat(white), knownVersion: accepted.stateVersion });
-  assert.equal(restored.data.reason, 'Resignation');
-  privateView(restored.data, 'white');
+  assert.equal(offer.status, 200);
+  assert.equal(offer.data.drawOffer, 'black');
+  const accept = {
+    action: 'draw-accept', ...seat(white), expectedVersion: offer.data.stateVersion, requestId: crypto.randomUUID(),
+  };
+  const finished = await call(accept);
+  assert.equal(finished.status, 200);
+  assert.equal(finished.data.winner, null);
+  assert.equal(finished.data.reason, 'Draw by agreement');
+  assert.equal((await call(accept)).data.stateVersion, finished.data.stateVersion);
+  const restored = await call({ action: 'state', ...seat(black), knownVersion: accepted.stateVersion });
+  assert.equal(restored.data.reason, 'Draw by agreement');
+  privateView(restored.data, 'black');
   assert.equal((await call(intent)).data.stateVersion, restored.data.stateVersion);
   console.log('Deployed multiplayer integration passed');
 } finally {

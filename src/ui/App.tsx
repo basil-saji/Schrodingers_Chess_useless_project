@@ -4,7 +4,7 @@ import { SEARCH_EXPLANATIONS_ENABLED, explainAiMove, type SearchExplanation } fr
 import { downloadGameExport, getGameOverBoardPieces, type GameOverBoardView } from '../game/export';
 import { loadSeat } from '../multiplayer/api';
 import { MultiplayerGame } from './MultiplayerGame';
-import { MatchMoveTable, MatchView } from './MatchView';
+import { MatchMoveTable, MatchOutcome, MatchView } from './MatchView';
 import { ChessPiece } from './ChessPiece';
 import { createSoundPlayer, moveCue } from './gameSound';
 import { BeliefInspector } from './BeliefInspector';
@@ -72,7 +72,7 @@ export function App() {
     </button>
   );
 
-  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen(() => loadSeat() ? 'multiplayer' : 'landing'); };
+  const exitToMenu = () => { epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); setScreen('landing'); };
   const forfeit = () => { if (!game || game.status === 'over') return; epochRef.current += 1; aiWorker.cancelTurn(); setThinking(false); finish(forfeitGame(game,other(playerSide))); };
   useEffect(() => {
     mountedRef.current = true;
@@ -260,27 +260,9 @@ export function App() {
 function MatchResultDialog({game, playerSide, onReview, onPlay}: {
   game: GameState; playerSide: Side; onReview: () => void; onPlay: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === 'function') dialog.showModal();
-      else dialog.open = true;
-    }
-  }, []);
   const heading = !game.winner ? 'Game drawn' : game.winner === playerSide ? 'You won' : 'Schrödinger AI won';
-  return (
-    <dialog ref={ref} className="match-result-dialog" aria-labelledby="match-outcome" aria-describedby="match-end-reason"
-      onCancel={event => { event.preventDefault(); onReview(); }}>
-      <div className="match-result-piece"><ChessPiece type="king" side={game.winner ?? playerSide} /></div>
-      <h2 id="match-outcome">{heading}</h2>
-      <p id="match-end-reason">{resultMessage(game)}</p>
-      <div className="match-result-actions">
-        <button type="button" className="game-button game-button-primary" autoFocus onClick={onReview}>Review game</button>
-        <button type="button" className="game-button" onClick={onPlay}>Start new game</button>
-      </div>
-    </dialog>
-  );
+  return <MatchOutcome heading={heading} reason={resultMessage(game)} side={game.winner ?? playerSide}
+    onReview={onReview} onPlay={onPlay} playLabel="Start new game" />;
 }
 
 export function resultTitle(game:GameState):string {

@@ -742,3 +742,34 @@
 @media (prefers-reduced-motion: reduce) {
   .match-result-dialog[open] { animation: none; }
 }
+
+.match-panel.online-match-panel {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.online-match-panel .match-history,
+.online-match-panel .match-powers {
+  flex: 1 0 90px;
+}
+
+.online-match-title {
+  font-size: 1rem;
+  margin: 0;
+  padding: .55rem .75rem;
+}
+
+.match-panel .online-room {
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.match-panel .match-panel-actions {
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.match-panel .match-panel-actions > [role='status'] {
+  flex: 1 0 100%;
+}

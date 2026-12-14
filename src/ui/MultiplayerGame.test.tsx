@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createGame, toPublicState } from '../game/engine';
-import { createMultiplayerGame, syncMultiplayerGame } from '../multiplayer/api';
+import { createMultiplayerGame, mutateMultiplayerGame, saveSeat, syncMultiplayerGame } from '../multiplayer/api';
 import { MultiplayerGame } from './MultiplayerGame';
 
 vi.mock('../lib/supabase', () => ({ supabase: null }));
@@ -44,5 +44,45 @@ it('shows the room code in the waiting room and renders a restored online match'
   } finally {
     await act(async () => root.unmount());
     localStorage.removeItem(sessionKey);
+  }
+});
+
+it('restores silently, deduplicates versions and plays the resignation outcome once', async () => {
+  const session = {
+    gameId: 'sound-room', joinCode: 'K7P4X', side: 'black' as const, token: 'sound-token',
+    topic: 'sound-topic', deadline: '2099-01-01', stateVersion: 1, status: 'active' as const,
+    state: toPublicState(createGame(() => 0.1), 'black'), legalMoves: {},
+  };
+  saveSeat(session);
+  vi.mocked(syncMultiplayerGame).mockResolvedValue(session);
+  vi.mocked(mutateMultiplayerGame)
+    .mockResolvedValueOnce({ ...session, drawOffer: 'black', stateVersion: 2 })
+    .mockResolvedValueOnce({ ...session, drawOffer: 'black', stateVersion: 2 })
+    .mockResolvedValueOnce({ ...session, stateVersion: 3, status: 'finished', winner: 'white', reason: 'Resignation' });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const sound = vi.fn();
+  const click = (label: string) => act(async () => {
+    const button = Array.from(container.querySelectorAll('button')).find(button => button.textContent === label);
+    expect(button).toBeDefined();
+    button?.click();
+  });
+  try {
+    await act(async () => root.render(<MultiplayerGame onExit={vi.fn()} playSound={sound} />));
+    expect(sound).not.toHaveBeenCalled();
+    await click('Offer draw');
+    await click('Withdraw draw offer');
+    expect(sound).not.toHaveBeenCalled();
+    await click('Resign');
+    expect(container.querySelector('dialog')?.textContent).toContain('Leave the match');
+    await click('Confirm resignation');
+    expect(sound.mock.calls).toEqual([['loss', 0]]);
+    await click('Review game');
+    expect(sound).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[aria-label="Online match"]')?.textContent).toContain('Opponent wins');
+  } finally {
+    await act(async () => root.unmount());
+    saveSeat();
+    vi.mocked(mutateMultiplayerGame).mockReset();
   }
 });

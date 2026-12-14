@@ -14,7 +14,7 @@ export function createRoomSync({ version, refresh, random = Math.random }: Optio
   let target = -1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let backoff = 2000;
-  let lastStart = -Infinity;
+
   let advisoryDelay = 1500;
   let advisoryAfter = -Infinity;
 
@@ -27,7 +27,7 @@ export function createRoomSync({ version, refresh, random = Math.random }: Optio
     timer = setTimeout(() => {
       timer = undefined;
       void run();
-    }, Math.max(delay, lastStart + 1500 - Date.now()));
+    }, Math.max(0, delay));
   };
   const fallback = () => {
     schedule(Math.round(backoff * (0.8 + random() * 0.4)));
@@ -39,7 +39,7 @@ export function createRoomSync({ version, refresh, random = Math.random }: Optio
     pending = false;
     const requested = target;
     const before = version();
-    lastStart = Date.now();
+
     let ok = false;
     try { ok = await refresh(); } finally {
       inFlight = false;

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import type { RoomAction } from './protocol';
 import type { Move, PublicState, Side, Square } from '../game/engine';
 
 export type MultiplayerSession = {
@@ -6,6 +7,9 @@ export type MultiplayerSession = {
   legalMoves: Record<string, Square[]>;
   status: 'waiting' | 'active' | 'finished' | 'abandoned' | 'expired';
   winner?: Side | null;
+  drawOffer?: Side | null;
+  moves?: Move[];
+  timing?: { edgeMs: number; prepareMs?: number; refereeMs?: number; commitMs?: number; committedAt?: number };
   reason?: string | null;
   inCheck?: boolean;
   checkSquare?: Square;
@@ -34,6 +38,11 @@ export function saveSeat(seat?: Seat) {
       if (localStorage.getItem(seatKey) !== value) localStorage.setItem(seatKey, value);
     } else localStorage.removeItem(seatKey);
   } catch { /* The open tab can still play. */ }
+}
+
+export function clearSeat(expected: Seat) {
+  const saved = loadSeat();
+  if (saved?.gameId === expected.gameId && saved.token === expected.token) saveSeat();
 }
 
 export class MultiplayerError extends Error {
@@ -82,9 +91,10 @@ export async function syncMultiplayerGame(seat: Seat, knownVersion?: number) {
   });
   return 'unchanged' in next ? undefined : { ...next, token: seat.token };
 }
-export async function mutateMultiplayerGame(session: MultiplayerSession, requestId: string, move?: Move) {
+export async function mutateMultiplayerGame(session: MultiplayerSession, requestId: string, intent: Move | RoomAction) {
+  const move = typeof intent === 'string' ? undefined : intent;
   const result = await invoke<Snapshot>({
-    action: move ? 'move' : 'resign', gameId: session.gameId, token: session.token,
+    action: move ? 'move' : intent, gameId: session.gameId, token: session.token,
     expectedVersion: session.stateVersion, requestId,
     ...(move && { move: { from: move.from, to: move.to, promotion: move.promotion } }),
   });

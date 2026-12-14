@@ -29,18 +29,21 @@ const reply = (value: unknown, status = 200) => new Response(JSON.stringify(valu
 const denied = () => reply({ error: "Invalid or expired seat credential." }, 401);
 const conflict = () => reply({ error: "The room changed. Review the latest position and try again." }, 409);
 
-type Meta = { id: string; code: string | null; topic: string; version: number; status: string; deadline: string; winner: Side | null; reason: string | null };
-type Room = Meta & { board: GameState };
-const meta = "id,code,topic,version,status,deadline,winner,reason";
+type Meta = { id: string; code: string | null; topic: string; version: number; status: string; deadline: string;
+  winner: Side | null; reason: string | null; draw_offer?: Side | null };
+type Room = Meta & { board: GameState; moves?: unknown[] };
 const active = (row: Meta) => row.status === "waiting" || row.status === "active";
 
-function snapshot(row: Room, side: Side, token?: string) {
-
+function snapshot(row: Room, side: Side, timing: Record<string, number>, token?: string) {
+  const viewStarted = performance.now();
+  const view = multiplayerView(row.board, side, row.status === "active");
+  const viewMs = performance.now() - viewStarted;
   return reply({
     gameId: row.id, joinCode: row.code, topic: row.topic, stateVersion: row.version,
     deadline: row.deadline, side, ...(token ? { token } : {}),
-    ...multiplayerView(row.board, side, row.status === "active"),
+    ...view,
     status: row.status, winner: row.winner, reason: row.reason,
+    drawOffer: active(row) ? row.draw_offer : null, moves: row.moves ?? [], timing: { ...timing, viewMs, edgeMs: timing.edgeMs + viewMs },
   });
 }
 
@@ -50,17 +53,9 @@ async function rpc(name: string, args: Record<string, unknown>) {
   return Array.isArray(data) ? data[0] : data;
 }
 
-async function lookup(gameId: string, digest: string, columns: string) {
-  const { data, error } = await admin.from("fair_rooms")
-    .select(columns + ",white_hash").eq("id", gameId)
-    .or(`white_hash.eq.${digest},black_hash.eq.${digest}`).maybeSingle();
-  if (error) throw error;
-  if (!data) return;
-  const { white_hash, ...row } = data as unknown as Room & { white_hash: string };
-  return { row, side: (white_hash === digest ? "white" : "black") as Side };
-}
-
 Deno.serve(async request => {
+  const started = performance.now();
+  const timing = (stage: Record<string, number> = {}) => ({ ...stage, edgeMs: performance.now() - started });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return reply({ error: "Use POST." }, 405);
   const body = await readMultiplayerRequest(request);
@@ -77,61 +72,69 @@ Deno.serve(async request => {
       }
       const credential = await issue(body.action === "join" ? "join:" + body.joinCode : "create", body.attempt);
       const digest = await hash(credential);
+      const openSnapshot = async (row: Room, side: Side) => {
+        if (row.version > 1) {
+          const current = await rpc("fair_read", { p_id: row.id, p_hash: digest, p_since: null }) as Room | null;
+          return current ? snapshot(current, side, timing(), credential) : denied();
+        }
+        return snapshot(row, side, timing(), credential);
+      };
       if (body.action === "join") {
         const row = await rpc("fair_join", { p_code: body.joinCode, p_hash: digest }) as Room | null;
-        return row?.id ? snapshot(row, "black", credential) : reply({ error: "Room unavailable." }, 404);
+        return row?.id ? await openSnapshot(row, "black") : reply({ error: "Room unavailable." }, 404);
       }
       const board = compactBoard(createGame());
       for (let attempt = 0; attempt < 4; attempt++) {
         const row = await rpc("fair_create", { p_code: code(), p_hash: digest, p_board: board }) as Room | null;
-        if (row?.id) return snapshot(row, "white", credential);
+        if (row?.id) return await openSnapshot(row, "white");
       }
       return reply({ error: "Could not reserve a room. Try again." }, 503);
     }
 
     const digest = await hash(body.token);
-    const fresh = async (columns: string) => {
-      let match = await lookup(body.gameId, digest, columns);
-      if (match && active(match.row) && Date.parse(match.row.deadline) <= Date.now()) {
+    const credentials = { p_id: body.gameId, p_hash: digest };
+    const read = async (since?: number) => {
+      let row = await rpc("fair_read", { ...credentials, p_since: since ?? null });
+      if (row && !row.unchanged && active(row) && Date.parse(row.deadline) <= Date.now()) {
         await rpc("fair_expire", { p_id: body.gameId });
-        match = await lookup(body.gameId, digest, columns);
+        row = await rpc("fair_read", { ...credentials, p_since: since ?? null });
       }
-      return match;
+      return row as (Room & { side: Side; unchanged?: true }) | null;
     };
     if (body.action === "state") {
-      const match = await fresh(meta);
-      if (!match) return denied();
-      if (match.row.version === body.knownVersion) return reply({ unchanged: true, stateVersion: match.row.version });
-      const full = await fresh(meta + ",board");
-      return full ? snapshot(full.row, full.side) : denied();
+      const row = await read(body.knownVersion);
+      if (!row) return denied();
+      return row.unchanged ? reply({ unchanged: true, stateVersion: row.version }) : snapshot(row, row.side, timing());
     }
 
-    const match = await fresh(meta + ",board");
-    if (!match) return denied();
-    const { row, side } = match;
-    if (!await rpc("fair_limit", { p_scope: "seat:" + digest, p_limit: 60 })) {
-      return reply({ error: "Too many move requests. Try again in a minute." }, 429);
-    }
+    const prepareStarted = performance.now();
+    const row = await rpc("fair_prepare", credentials) as (Room & { side: Side; limited?: true }) | null;
+    const prepareMs = performance.now() - prepareStarted;
+    if (!row) return denied();
+    if (row.limited) return reply({ error: "Too many match requests. Try again in a minute." }, 429);
+    const refereeStarted = performance.now();
     let next: GameState | undefined;
     if (body.action === "move" && row.version === body.expectedVersion) {
-      if (row.status !== "active" || row.board.turn !== side) return conflict();
+      if (row.status !== "active" || row.board.turn !== row.side) return conflict();
       next = applyMove(row.board, body.move) ?? undefined;
       if (!next || next.lastMove?.promotion !== body.move.promotion) return reply({ error: "Illegal move or promotion." }, 422);
       next = compactBoard(next);
     }
-    const result = await rpc("fair_commit", {
-      p_id: body.gameId, p_hash: digest, p_request: body.requestId, p_version: body.expectedVersion,
-      p_intent: body.action === "move" ? body.move : { action: "resign" },
+    const refereeMs = performance.now() - refereeStarted;
+    const commitStarted = performance.now();
+    const result = await rpc("fair_commit_v2", {
+      ...credentials, p_request: body.requestId, p_version: body.expectedVersion,
+      p_intent: body.action === "move" ? body.move : { action: body.action },
       p_board: next ?? null, p_winner: next?.winner ?? null, p_reason: next?.reason ?? null,
     });
-    if (result !== "ok") return result === "unauthorized" ? denied() : conflict();
-    const committed = await lookup(body.gameId, digest, meta);
-    if (!committed) return denied();
-    if (row.version === body.expectedVersion && committed.row.version === body.expectedVersion + 1) {
-      return snapshot({ ...committed.row, board: next ?? row.board }, side);
+    const stages = { prepareMs, refereeMs, commitMs: performance.now() - commitStarted };
+    if (result.result === "retry") {
+      const current = await read(body.expectedVersion);
+      return current ? snapshot(current, current.side, timing(stages)) : denied();
     }
-    const current = await lookup(body.gameId, digest, meta + ",board");
-    return current ? snapshot(current.row, current.side) : denied();
+    if (result.result !== "ok") return result.result === "unauthorized" ? denied() : conflict();
+    return snapshot({ ...result, board: next ?? row.board }, row.side,
+      timing({ ...stages, committedAt: result.committedAt }));
   } catch {
     return reply({ error: "Multiplayer is temporarily unavailable." }, 503);
   }
